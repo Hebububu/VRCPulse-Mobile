@@ -1,0 +1,13 @@
+# Not committed (by request)
+.gstack/
+docs/
+
+# Rust
+target/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
