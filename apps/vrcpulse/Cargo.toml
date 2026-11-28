@@ -1,0 +1,17 @@
+[package]
+name = "vrcpulse"
+version = "0.1.0"
+authors = ["Hebububu <2rwin_rommel@naver.com>"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+# Pinned to match the dx CLI version (dioxus-cli 0.7.10). Bump both together.
+dioxus = { version = "=0.7.10", features = ["router"] }
+
+[features]
+default = ["desktop"]
+web = ["dioxus/web"]
+desktop = ["dioxus/desktop"]
+mobile = ["dioxus/mobile"]

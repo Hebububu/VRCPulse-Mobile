@@ -1,0 +1,415 @@
+use dioxus::prelude::*;
+
+use crate::components::{
+    ActionSheet, Avatar, BackLink, ConfirmSheet, EmptyState, EntityRow, Heatmap, InviteSheet, KeyValue,
+    NoteMemoSheet, Section, SheetAction, TabStrip, TagChips, Toast,
+};
+use crate::mock::{self, Membership, Place, Relation};
+use crate::Route;
+
+const TABS: [&str; 5] = ["Info", "Groups", "Worlds", "Avatars", "Activity"];
+const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/// Any user's profile: friends, people from search, group members, request senders.
+/// Keyed by id so opening another user from this page starts with fresh state.
+#[component]
+pub fn UserDetail(id: String) -> Element {
+    rsx! {
+        UserPage { key: "{id}", id: id.clone() }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum InviteMode {
+    Invite,
+    Request,
+}
+
+#[component]
+fn UserPage(id: String) -> Element {
+    let nav = use_navigator();
+    let found = mock::user(&id);
+    let profile = mock::profile(&id);
+
+    let tab = use_signal(|| 0usize);
+    let mut toast = use_signal(|| None::<String>);
+    let note = use_signal(|| found.as_ref().map(|u| u.note.to_string()).unwrap_or_default());
+    let memo = use_signal(|| profile.memo.to_string());
+    let mut relation = use_signal(|| mock::relation(&id));
+    let mut favorite = use_signal(|| found.as_ref().is_some_and(|u| u.favorite));
+    let mut muted = use_signal(|| false);
+    let mut blocked = use_signal(|| false);
+    let mut avatar_hidden = use_signal(|| false);
+    let mut interaction_off = use_signal(|| false);
+    let mut chatbox_off = use_signal(|| false);
+    let mut more_open = use_signal(|| false);
+    let mut memo_open = use_signal(|| false);
+    let mut invite_open = use_signal(|| false);
+    let mut invite_mode = use_signal(|| InviteMode::Invite);
+    let mut group_pick_open = use_signal(|| false);
+    let mut unfriend_open = use_signal(|| false);
+    let period = use_signal(|| 0usize);
+
+    let Some(user) = found else {
+        return rsx! {
+            BackLink { label: "Back", fallback: Route::Friends {} }
+            EmptyState { text: "This user wasn't found." }
+        };
+    };
+
+    let name = user.name;
+    let avatar_id = profile.avatar_id;
+    let in_instance = matches!(user.place, Place::Instance { .. });
+    let mut say = move |msg: String| toast.set(Some(format!("{msg} (not connected yet)")));
+    let rel = relation();
+
+    // "…" menu, mirroring VRCX's user dialog actions that make sense on a phone.
+    let mut actions = vec![SheetAction::new("Edit note and memo")];
+    if rel == Relation::Friend {
+        actions.push(SheetAction::new(if favorite() { "Remove from favorites" } else { "Add to favorites" }));
+        actions.push(SheetAction::new("Send boop"));
+    }
+    actions.push(SheetAction::new("Invite to group"));
+    actions.push(SheetAction::new("Show previous instances"));
+    actions.push(SheetAction::new("Show avatar author"));
+    actions.push(SheetAction::new(if avatar_hidden() { "Show avatar" } else { "Hide avatar" }));
+    actions.push(SheetAction::new(if interaction_off() { "Allow avatar interaction" } else { "Block avatar interaction" }));
+    actions.push(SheetAction::new(if chatbox_off() { "Show chatbox" } else { "Hide chatbox" }));
+    actions.push(SheetAction::new(if muted() { "Unmute" } else { "Mute" }));
+    actions.push(SheetAction::danger(if blocked() { "Unblock" } else { "Block" }));
+    actions.push(SheetAction::danger("Report user"));
+    if rel == Relation::Friend {
+        actions.push(SheetAction::danger("Unfriend"));
+    }
+
+    let on_action = move |label: String| match label.as_str() {
+        "Edit note and memo" => memo_open.set(true),
+        "Add to favorites" => {
+            favorite.set(true);
+            say(format!("Added {name} to favorites"));
+        }
+        "Remove from favorites" => {
+            favorite.set(false);
+            say(format!("Removed {name} from favorites"));
+        }
+        "Send boop" => say(format!("Booped {name}")),
+        "Invite to group" => group_pick_open.set(true),
+        "Show previous instances" => say("Previous instances".to_string()),
+        "Show avatar author" => match mock::avatar(avatar_id) {
+            Some(a) if !a.author_id.is_empty() => {
+                nav.push(Route::UserDetail { id: a.author_id.to_string() });
+            }
+            _ => toast.set(Some("You made this avatar.".to_string())),
+        },
+        "Hide avatar" | "Show avatar" => {
+            avatar_hidden.toggle();
+            say(label.clone());
+        }
+        "Block avatar interaction" | "Allow avatar interaction" => {
+            interaction_off.toggle();
+            say(label.clone());
+        }
+        "Hide chatbox" | "Show chatbox" => {
+            chatbox_off.toggle();
+            say(label.clone());
+        }
+        "Mute" | "Unmute" => {
+            muted.toggle();
+            say(format!("{label}d {name}"));
+        }
+        "Block" | "Unblock" => {
+            blocked.toggle();
+            say(format!("{label}ed {name}"));
+        }
+        "Report user" => say("Report form".to_string()),
+        "Unfriend" => unfriend_open.set(true),
+        _ => {}
+    };
+
+    let my_groups: Vec<SheetAction> = mock::groups()
+        .into_iter()
+        .filter(|g| matches!(g.membership, Membership::Owner | Membership::Member))
+        .map(|g| SheetAction::new(g.name))
+        .collect();
+
+    let mut badges = vec![user.trust.label().to_string(), user.platform.to_string()];
+    if favorite() {
+        badges.push("Favorite".into());
+    }
+
+    rsx! {
+        BackLink { label: "Back", fallback: Route::Friends {} }
+
+        div { class: "profile-head",
+            Avatar { initials: user.initials(), status: user.status, large: true }
+            h1 { "{name}" }
+            p { class: "profile-meta",
+                span { class: "status-dot inline {user.status.class()}" }
+                "{user.status.label()}"
+                if !profile.pronouns.is_empty() {
+                    " · {profile.pronouns}"
+                }
+            }
+            if !user.status_desc.is_empty() {
+                p { class: "profile-quote", "{user.status_desc}" }
+            }
+            TagChips { tags: badges }
+        }
+
+        div { class: "btn-row",
+            {match rel {
+                Relation::Friend => rsx! {
+                    button {
+                        class: "btn primary",
+                        onclick: move |_| { invite_mode.set(InviteMode::Invite); invite_open.set(true); },
+                        "Invite"
+                    }
+                    button {
+                        class: "btn",
+                        disabled: !in_instance,
+                        onclick: move |_| { invite_mode.set(InviteMode::Request); invite_open.set(true); },
+                        "Request invite"
+                    }
+                },
+                Relation::Incoming => rsx! {
+                    button {
+                        class: "btn primary",
+                        onclick: move |_| { relation.set(Relation::Friend); say(format!("You and {name} are now friends")); },
+                        "Accept request"
+                    }
+                    button {
+                        class: "btn",
+                        onclick: move |_| { relation.set(Relation::None); say("Declined".to_string()); },
+                        "Decline"
+                    }
+                },
+                Relation::Outgoing => rsx! {
+                    button {
+                        class: "btn",
+                        onclick: move |_| { relation.set(Relation::None); say("Friend request canceled".to_string()); },
+                        "Cancel friend request"
+                    }
+                },
+                Relation::None => rsx! {
+                    button {
+                        class: "btn primary",
+                        onclick: move |_| { relation.set(Relation::Outgoing); say(format!("Friend request sent to {name}")); },
+                        "Send friend request"
+                    }
+                },
+            }}
+            button {
+                class: "btn more",
+                "aria-label": "More actions",
+                onclick: move |_| more_open.set(true),
+                "•••"
+            }
+        }
+
+        TabStrip { items: TABS.to_vec(), active: tab }
+
+        {match tab() {
+            0 => rsx! {
+                InfoTab { user_id: id.clone(), note: note(), memo: memo(), onedit: move |_| memo_open.set(true) }
+            },
+            1 => rsx! {
+                if profile.groups.is_empty() {
+                    EmptyState { text: "No public groups." }
+                }
+                div { class: "list",
+                    for g in profile.groups.iter().filter_map(|g| mock::group(g)) {
+                        EntityRow {
+                            key: "{g.id}",
+                            to: Route::GroupDetail { id: g.id.to_string() },
+                            title: g.name,
+                            initials: g.initials(),
+                            subtitle: "{g.members} members",
+                            meta: if profile.represented_group == Some(g.id) { "Represented" } else { "" },
+                        }
+                    }
+                }
+            },
+            2 => rsx! {
+                if profile.worlds.is_empty() {
+                    EmptyState { text: "No public worlds." }
+                }
+                div { class: "list",
+                    for w in profile.worlds.iter().filter_map(|w| mock::world(w)) {
+                        EntityRow {
+                            key: "{w.id}",
+                            to: Route::WorldDetail { id: w.id.to_string() },
+                            title: w.name,
+                            initials: w.initials(),
+                            subtitle: "{w.visits} visits · {w.favorites} favorites",
+                        }
+                    }
+                }
+            },
+            3 => rsx! {
+                if profile.avatars.is_empty() {
+                    EmptyState { text: "No public avatars." }
+                }
+                div { class: "list",
+                    for a in profile.avatars.iter().filter_map(|a| mock::avatar(a)) {
+                        EntityRow {
+                            key: "{a.id}",
+                            to: Route::AvatarDetail { id: a.id.to_string() },
+                            title: a.name,
+                            initials: a.initials(),
+                            subtitle: a.platforms.join(" · "),
+                            meta: if a.public { "Public" } else { "Private" },
+                        }
+                    }
+                }
+            },
+            _ => rsx! {
+                ActivityTab { user_id: id.clone(), period }
+            },
+        }}
+
+        ActionSheet { open: more_open, title: "{name}", actions, onpick: on_action }
+        ActionSheet {
+            open: group_pick_open,
+            title: "Invite {name} to a group",
+            actions: my_groups,
+            onpick: move |g: String| say(format!("Invited {name} to {g}")),
+        }
+        NoteMemoSheet {
+            open: memo_open,
+            name: name,
+            note,
+            memo,
+            onsave: move |_| toast.set(Some("Memo saved. Note sync isn't connected yet.".to_string())),
+        }
+        InviteSheet {
+            open: invite_open,
+            title: if invite_mode() == InviteMode::Invite { format!("Invite {name} to your instance") } else { format!("Ask {name} for an invite") },
+            action_label: if invite_mode() == InviteMode::Invite { "Send invite" } else { "Send request" },
+            onsend: move |msg: String| {
+                let what = if invite_mode() == InviteMode::Invite { "Invited" } else { "Asked" };
+                if msg.is_empty() { say(format!("{what} {name}")) } else { say(format!("{what} {name}: \"{msg}\"")) }
+            },
+        }
+        ConfirmSheet {
+            open: unfriend_open,
+            title: "Unfriend {name}?",
+            message: "You'll stop seeing where they are. You can send a new friend request later.",
+            confirm_label: "Unfriend",
+            danger: true,
+            onconfirm: move |_| {
+                relation.set(Relation::None);
+                say(format!("Unfriended {name}"));
+            },
+        }
+        Toast { msg: toast }
+    }
+}
+
+/// Info tab: location, note and memo, avatar, group, home, bio, history, activity summary.
+#[component]
+fn InfoTab(user_id: String, note: String, memo: String, onedit: EventHandler<()>) -> Element {
+    let Some(user) = mock::user(&user_id) else {
+        return rsx! {};
+    };
+    let p = mock::profile(&user_id);
+    let is_friend = mock::relation(&user_id) == Relation::Friend;
+    let avatar = mock::avatar(p.avatar_id);
+    let group = p.represented_group.and_then(mock::group);
+    let home = mock::world(p.home_world);
+    let links: Vec<String> = p.bio_links.iter().map(|s| s.to_string()).collect();
+
+    rsx! {
+        if is_friend {
+            Section { title: "Location",
+                KeyValue { label: "Now", value: user.place.label() }
+            }
+        }
+
+        Section { title: "Note and memo", note: "Tap to edit",
+            button { class: "row action", onclick: move |_| onedit.call(()),
+                div { class: "row-main",
+                    div { class: "row-sub", "Note" }
+                    div { class: if note.is_empty() { "row-title muted" } else { "row-title" },
+                        if note.is_empty() { "No note" } else { "{note}" }
+                    }
+                }
+            }
+            button { class: "row action", onclick: move |_| onedit.call(()),
+                div { class: "row-main",
+                    div { class: "row-sub", "Memo · this phone only" }
+                    div { class: if memo.is_empty() { "row-title muted" } else { "row-title" },
+                        if memo.is_empty() { "No memo" } else { "{memo}" }
+                    }
+                }
+            }
+        }
+
+        Section { title: "Profile",
+            if let Some(a) = avatar {
+                KeyValue { label: "Avatar", value: a.name, to: Route::AvatarDetail { id: a.id.to_string() } }
+            }
+            KeyValue { label: "Avatar cloning", value: if p.avatar_cloning { "On" } else { "Off" } }
+            if let Some(g) = group {
+                KeyValue { label: "Represents", value: g.name, to: Route::GroupDetail { id: g.id.to_string() } }
+            }
+            if let Some(w) = home {
+                KeyValue { label: "Home", value: w.name, to: Route::WorldDetail { id: w.id.to_string() } }
+            }
+        }
+
+        if !user.bio.is_empty() || !links.is_empty() {
+            Section { title: "Bio",
+                if !user.bio.is_empty() {
+                    p { class: "text-block", "{user.bio}" }
+                }
+                TagChips { tags: links }
+            }
+        }
+
+        if !p.relationship.is_empty() {
+            Section { title: "Relationship history",
+                for (i, line) in p.relationship.iter().enumerate() {
+                    div { key: "{i}", class: "row static", span { class: "row-main", "{line}" } }
+                }
+            }
+        }
+
+        Section { title: "Activity summary",
+            KeyValue { label: "Last seen", value: user.last_seen }
+            KeyValue { label: "Last activity", value: p.last_activity }
+            KeyValue { label: "Play time", value: p.play_time }
+            if is_friend {
+                KeyValue { label: "Times joined together", value: "{p.join_count}" }
+                KeyValue { label: "Time together", value: p.time_together }
+            }
+        }
+    }
+}
+
+/// Activity tab: weekday × hour heatmap and the busiest day and hour.
+#[component]
+fn ActivityTab(user_id: String, period: Signal<usize>) -> Element {
+    let grid = mock::activity(&user_id);
+    let day_totals: Vec<u32> = grid.iter().map(|r| r.iter().map(|v| *v as u32).sum()).collect();
+    let busiest_day = day_totals.iter().enumerate().max_by_key(|(_, v)| **v).map(|(i, _)| i).unwrap_or(0);
+    let busiest_hour = (0..24)
+        .max_by_key(|h| grid.iter().map(|r| r[*h] as u32).sum::<u32>())
+        .unwrap_or(0);
+    let total: u32 = day_totals.iter().sum();
+
+    rsx! {
+        TabStrip { items: vec!["30 days", "90 days", "All"], active: period, fill: true }
+        if total == 0 {
+            EmptyState { text: "No activity recorded yet.", hint: "VRCPulse records activity while it's collecting." }
+        } else {
+            Section { title: "When they're online",
+                Heatmap { grid }
+            }
+            Section { title: "Summary",
+                KeyValue { label: "Most active day", value: DAYS[busiest_day] }
+                KeyValue { label: "Most active time", value: format!("{busiest_hour:02}:00 – {:02}:00", (busiest_hour + 1) % 24) }
+            }
+            p { class: "hint", "Based on what VRCPulse saw while collecting. Gaps aren't counted." }
+        }
+    }
+}
