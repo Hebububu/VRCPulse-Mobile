@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 
 use crate::auth::use_auth;
 use crate::components::ConfirmSheet;
+use crate::i18n::tr;
 
 /// "Sign out" row plus its confirmation sheet, shared by Me and Settings. The sign-out
 /// itself runs on the app root (`Auth::sign_out`), so leaving the screen mid-way can't
@@ -18,17 +19,13 @@ pub fn SignOutRow() -> Element {
             class: "row action danger",
             disabled: busy,
             onclick: move |_| open.set(true),
-            span { class: "row-main", if busy { "Signing out…" } else { "Sign out" } }
+            span { class: "row-main", if busy { {tr!("sign-out-busy")} } else { {tr!("sign-out")} } }
         }
         ConfirmSheet {
             open,
-            title: "Sign out?",
-            message: if two_factor {
-                "You'll need your password and two-factor code to sign in again. Alerts stop until you do."
-            } else {
-                "You'll need your password to sign in again. Alerts stop until you do."
-            },
-            confirm_label: "Sign out",
+            title: tr!("sign-out-title"),
+            message: if two_factor { tr!("sign-out-message-two-factor") } else { tr!("sign-out-message") },
+            confirm_label: tr!("sign-out"),
             danger: true,
             onconfirm: move |_| auth.sign_out(),
         }

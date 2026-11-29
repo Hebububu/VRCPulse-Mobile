@@ -25,14 +25,6 @@ impl ThemePref {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemePref::System => "System",
-            ThemePref::Light => "Light",
-            ThemePref::Dark => "Dark",
-        }
-    }
-
     fn parse(value: &str) -> Self {
         match value {
             "light" => ThemePref::Light,

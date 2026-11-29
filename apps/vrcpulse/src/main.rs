@@ -3,6 +3,7 @@ use dioxus::prelude::*;
 mod auth;
 mod components;
 mod friends_state;
+mod i18n;
 mod live_friends;
 mod me_state;
 mod mock;
@@ -90,6 +91,7 @@ fn main() {
 #[component]
 fn App() -> Element {
     theme::use_theme_provider();
+    i18n::use_i18n_provider();
     me_state::use_me_provider();
     auth::use_auth_provider();
     friends_state::use_friends_provider();
