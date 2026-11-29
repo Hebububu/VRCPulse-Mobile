@@ -1,5 +1,6 @@
 use dioxus::prelude::*;
 
+use crate::auth::use_auth;
 use crate::components::{BackLink, ChoiceRow, ConfirmSheet, Icon, IconName, KeyValue, NavRow, Section, ToggleRow, Toast};
 use crate::theme::{set_theme, ThemePref};
 use crate::Route;
@@ -14,6 +15,13 @@ pub fn Settings() -> Element {
     let mut provider = use_signal(String::new);
     let mut clear_open = use_signal(|| false);
     let mut toast = use_signal(|| None::<String>);
+    let auth = use_auth();
+    let nav = use_navigator();
+    let mut sign_out_open = use_signal(|| false);
+    let (account_name, two_factor) = match auth.status.read().profile() {
+        Some(p) => (p.display_name.clone(), if p.two_factor_enabled { "On" } else { "Off" }),
+        None => (String::new(), "Off"),
+    };
 
     rsx! {
         BackLink { label: "Me", fallback: Route::Me {} }
@@ -73,8 +81,11 @@ pub fn Settings() -> Element {
         }
 
         Section { title: "Account",
-            KeyValue { label: "Signed in as", value: "You" }
-            KeyValue { label: "Two-factor sign-in", value: "On" }
+            KeyValue { label: "Signed in as", value: account_name }
+            KeyValue { label: "Two-factor sign-in", value: two_factor }
+            button { class: "row action danger", onclick: move |_| sign_out_open.set(true),
+                span { class: "row-main", "Sign out" }
+            }
         }
 
         Section { title: "About",
@@ -88,6 +99,19 @@ pub fn Settings() -> Element {
             confirm_label: "Clear",
             danger: true,
             onconfirm: move |_| toast.set(Some("Cleared (not connected yet)".into())),
+        }
+        ConfirmSheet {
+            open: sign_out_open,
+            title: "Sign out?",
+            message: "You'll need your password and two-factor code to sign in again. Alerts stop until you do.",
+            confirm_label: "Sign out",
+            danger: true,
+            onconfirm: move |_| {
+                spawn(async move {
+                    auth.sign_out().await;
+                    nav.replace(Route::Login {});
+                });
+            },
         }
         Toast { msg: toast }
     }

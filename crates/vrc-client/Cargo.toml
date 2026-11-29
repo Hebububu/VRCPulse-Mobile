@@ -1,0 +1,16 @@
+[package]
+name = "vrc-client"
+version = "0.1.0"
+edition = "2021"
+description = "VRChat I/O: HTTP with session cookies, honest User-Agent, 429 backoff, typed errors."
+
+[dependencies]
+vrc-protocol = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+wiremock = { workspace = true }

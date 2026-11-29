@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
+use crate::auth::{use_auth, AuthStatus};
 use crate::components::{Icon, IconName};
 use crate::mock;
 use crate::Route;
@@ -36,8 +37,19 @@ fn tab_for(route: &Route) -> Option<Tab> {
 }
 
 /// App shell for signed-in screens: scrolling content plus a bottom tab bar.
+/// Signed-out visitors (including deep links) are sent to the login screen, which
+/// also covers the brief restore at launch.
 #[component]
 pub fn TabLayout() -> Element {
+    let nav = use_navigator();
+    let auth = use_auth();
+    let signed_in = matches!(*auth.status.read(), AuthStatus::SignedIn(_));
+    use_effect(move || {
+        if !matches!(*auth.status.read(), AuthStatus::SignedIn(_)) {
+            nav.replace(Route::Login {});
+        }
+    });
+
     let route = use_route::<Route>();
     // Plain cell, not a signal: remembering the last tab must not trigger a re-render.
     let last = use_hook(|| Rc::new(Cell::new(Tab::Friends)));
@@ -51,6 +63,10 @@ pub fn TabLayout() -> Element {
         (Tab::Alerts, Route::Inbox {}, IconName::Bell, "Alerts"),
         (Tab::Me, Route::Me {}, IconName::UserCircle, "Me"),
     ];
+
+    if !signed_in {
+        return rsx! {};
+    }
 
     rsx! {
         div { class: "shell",

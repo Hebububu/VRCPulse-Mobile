@@ -1,60 +1,126 @@
 use dioxus::prelude::*;
 
+use crate::auth::{backend, use_auth, AuthStatus, LoginStep, TwoFactorKind};
 use crate::Route;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Step {
     Credentials,
-    TwoFactor,
+    TwoFactor { methods: Vec<TwoFactorKind>, active: TwoFactorKind },
 }
 
-/// Sign-in screen. UI only for now: any non-empty username/password moves to the
-/// 2FA step, and any 6-digit code signs in. No request is sent to VRChat yet.
+/// Sign-in screen: restores a saved session at launch, else username + password, then
+/// a second factor when VRChat asks for one. Only the session cookies are kept; the
+/// password is dropped as soon as the request is sent.
 #[component]
 pub fn Login() -> Element {
     let nav = use_navigator();
+    let auth = use_auth();
     let mut step = use_signal(|| Step::Credentials);
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut code = use_signal(String::new);
-    let mut error = use_signal(|| None::<&'static str>);
+    let mut error = use_signal(|| None::<String>);
+    let mut busy = use_signal(|| false);
+
+    // Signed in (restored session or just now) → into the app.
+    use_effect(move || {
+        if matches!(*auth.status.read(), AuthStatus::SignedIn(_)) {
+            nav.replace(Route::Friends {});
+        }
+    });
 
     let submit_credentials = move |e: FormEvent| {
         e.prevent_default();
-        if username.read().trim().is_empty() || password.read().is_empty() {
-            error.set(Some("Enter your VRChat username and password."));
-        } else {
-            error.set(None);
-            step.set(Step::TwoFactor);
+        if busy() {
+            return;
         }
+        let user = username.read().trim().to_string();
+        if user.is_empty() || password.read().is_empty() {
+            error.set(Some("Enter your VRChat username and password.".into()));
+            return;
+        }
+        // Take the password out of the form state right away.
+        let pw = std::mem::take(&mut *password.write());
+        error.set(None);
+        busy.set(true);
+        spawn(async move {
+            match backend::login(user, pw).await {
+                Ok(LoginStep::SignedIn(profile)) => auth.signed_in(profile),
+                Ok(LoginStep::NeedsTwoFactor(methods)) => {
+                    let active = methods.first().copied().unwrap_or(TwoFactorKind::Totp);
+                    code.set(String::new());
+                    step.set(Step::TwoFactor { methods, active });
+                }
+                Err(msg) => error.set(Some(msg)),
+            }
+            busy.set(false);
+        });
     };
 
     let submit_code = move |e: FormEvent| {
         e.prevent_default();
-        let ok = { let c = code.read(); c.len() == 6 && c.chars().all(|ch| ch.is_ascii_digit()) };
-        if ok {
-            error.set(None);
-            nav.replace(Route::Friends {});
-        } else {
-            error.set(Some("Enter the 6-digit code from your authenticator app."));
+        let Step::TwoFactor { active, .. } = step() else { return };
+        if busy() {
+            return;
         }
+        let entered = code.read().trim().to_string();
+        if !active.is_valid(&entered) {
+            error.set(Some(active.invalid_message().into()));
+            return;
+        }
+        error.set(None);
+        busy.set(true);
+        spawn(async move {
+            match backend::verify(active, entered).await {
+                Ok(profile) => auth.signed_in(profile),
+                Err(msg) => {
+                    code.set(String::new());
+                    error.set(Some(msg));
+                }
+            }
+            busy.set(false);
+        });
+    };
+
+    let status = auth.status.read().clone();
+    let notice = match &status {
+        AuthStatus::Checking | AuthStatus::SignedIn(_) => {
+            return rsx! {
+                div { class: "login",
+                    Brand {}
+                    p { class: "hint", role: "status", "Signing you in…" }
+                }
+            };
+        }
+        AuthStatus::SignedOut { notice } => notice.clone(),
     };
 
     rsx! {
         div { class: "login",
-            div { class: "brand",
-                div { class: "brand-mark", "VP" }
-                h1 { "VRCPulse" }
-                p { class: "lead", "Your VRChat friends, in your pocket." }
-            }
+            Brand {}
 
             match step() {
                 Step::Credentials => rsx! {
                     form { class: "fields", onsubmit: submit_credentials,
+                        if let Some(msg) = notice {
+                            div { class: "notice", role: "status",
+                                p { "{msg}" }
+                                button {
+                                    class: "link-btn",
+                                    r#type: "button",
+                                    onclick: move |_| auth.resume(),
+                                    "Try again"
+                                }
+                            }
+                        }
                         label { class: "field", span { "Username or email" }
                             input {
                                 r#type: "text",
                                 autocomplete: "username",
+                                autocapitalize: "none",
+                                spellcheck: "false",
+                                disabled: busy(),
                                 value: "{username}",
                                 oninput: move |e| username.set(e.value()),
                             }
@@ -63,39 +129,67 @@ pub fn Login() -> Element {
                             input {
                                 r#type: "password",
                                 autocomplete: "current-password",
+                                disabled: busy(),
                                 value: "{password}",
                                 oninput: move |e| password.set(e.value()),
                             }
                         }
                         if let Some(msg) = error() {
-                            p { class: "error", "{msg}" }
+                            p { class: "error", role: "alert", "{msg}" }
                         }
-                        button { class: "btn primary block", r#type: "submit", "Sign in" }
+                        button { class: "btn primary block", r#type: "submit", disabled: busy(),
+                            if busy() { "Signing in…" } else { "Sign in" }
+                        }
                         p { class: "hint", "Your password is only used to sign in. VRCPulse keeps the session, never the password." }
                     }
                 },
-                Step::TwoFactor => rsx! {
+                Step::TwoFactor { methods, active } => rsx! {
                     form { class: "fields", onsubmit: submit_code,
-                        p { class: "lead", "Enter the code from your authenticator app for "
-                            strong { "{username}" }
+                        p { class: "lead",
+                            "{active.prompt()} "
+                            if active != TwoFactorKind::EmailOtp {
+                                strong { "{username}" }
+                            }
                         }
-                        label { class: "field", span { "Verification code" }
+                        label { class: "field", span { "{active.field_label()}" }
                             input {
                                 r#type: "text",
-                                inputmode: "numeric",
-                                maxlength: "6",
+                                inputmode: if active == TwoFactorKind::Recovery { "text" } else { "numeric" },
+                                maxlength: if active == TwoFactorKind::Recovery { "9" } else { "6" },
                                 autocomplete: "one-time-code",
+                                autocapitalize: "none",
+                                disabled: busy(),
                                 value: "{code}",
                                 oninput: move |e| code.set(e.value()),
                             }
                         }
                         if let Some(msg) = error() {
-                            p { class: "error", "{msg}" }
+                            p { class: "error", role: "alert", "{msg}" }
                         }
-                        button { class: "btn primary block", r#type: "submit", "Verify" }
+                        button { class: "btn primary block", r#type: "submit", disabled: busy(),
+                            if busy() { "Verifying…" } else { "Verify" }
+                        }
+                        for other in methods.iter().copied().filter(|m| *m != active) {
+                            button {
+                                key: "{other.switch_label()}",
+                                class: "link-btn",
+                                r#type: "button",
+                                disabled: busy(),
+                                onclick: {
+                                    let methods = methods.clone();
+                                    move |_| {
+                                        error.set(None);
+                                        code.set(String::new());
+                                        step.set(Step::TwoFactor { methods: methods.clone(), active: other });
+                                    }
+                                },
+                                "{other.switch_label()}"
+                            }
+                        }
                         button {
                             class: "btn ghost block",
                             r#type: "button",
+                            disabled: busy(),
                             onclick: move |_| {
                                 error.set(None);
                                 code.set(String::new());
@@ -106,6 +200,17 @@ pub fn Login() -> Element {
                     }
                 },
             }
+        }
+    }
+}
+
+#[component]
+fn Brand() -> Element {
+    rsx! {
+        div { class: "brand",
+            div { class: "brand-mark", "VP" }
+            h1 { "VRCPulse" }
+            p { class: "lead", "Your VRChat friends, in your pocket." }
         }
     }
 }

@@ -1,3 +1,14 @@
 [workspace]
 resolver = "2"
-members = ["apps/vrcpulse"]
+members = ["apps/vrcpulse", "crates/*"]
+
+[workspace.dependencies]
+vrc-protocol = { path = "crates/vrc-protocol" }
+vrc-client = { path = "crates/vrc-client" }
+vrc-engine = { path = "crates/vrc-engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["time", "sync"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+wiremock = "0.6"

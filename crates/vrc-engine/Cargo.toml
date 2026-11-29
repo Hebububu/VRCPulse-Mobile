@@ -1,0 +1,16 @@
+[package]
+name = "vrc-engine"
+version = "0.1.0"
+edition = "2021"
+description = "VRCPulse runtime: session and login state machine behind host ports (SecureStore, ...)."
+
+[dependencies]
+vrc-protocol = { workspace = true }
+vrc-client = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+wiremock = { workspace = true }
+serde_json = { workspace = true }

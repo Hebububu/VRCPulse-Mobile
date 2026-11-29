@@ -1,0 +1,11 @@
+[package]
+name = "vrc-protocol"
+version = "0.1.0"
+edition = "2021"
+description = "Pure VRChat API knowledge: request builders and response parsing. No I/O."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = "0.22"
+percent-encoding = "2"

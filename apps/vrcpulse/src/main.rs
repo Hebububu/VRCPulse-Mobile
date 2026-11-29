@@ -1,5 +1,6 @@
 use dioxus::prelude::*;
 
+mod auth;
 mod components;
 mod me_state;
 mod mock;
@@ -88,6 +89,7 @@ fn main() {
 fn App() -> Element {
     theme::use_theme_provider();
     me_state::use_me_provider();
+    auth::use_auth_provider();
 
     rsx! {
         document::Link { rel: "icon", href: FAVICON }

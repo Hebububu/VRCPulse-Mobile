@@ -1,0 +1,17 @@
+//! VRChat API knowledge with no I/O: request builders (method, path, query, body) and
+//! parsers that turn VRChat JSON into domain types. No tokio, no HTTP client, so it
+//! builds and tests anywhere (including wasm).
+//!
+//! Every path is relative to `https://api.vrchat.cloud/api/1/`.
+
+pub mod auth;
+pub mod error;
+pub mod request;
+pub mod user;
+
+pub use auth::{LoginReply, TwoFactorMethod};
+pub use request::{Method, Request};
+pub use user::{CurrentUser, UserStatus};
+
+/// Base URL of the VRChat REST API, including the version prefix.
+pub const API_BASE: &str = "https://api.vrchat.cloud/api/1/";
