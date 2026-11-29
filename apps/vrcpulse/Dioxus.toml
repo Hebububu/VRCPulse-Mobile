@@ -1,4 +1,20 @@
 [application]
+name = "VRCPulse"
+# dx links the Rust library against this API level (defaults to 28). Keep it equal to
+# [android].min_sdk so Gradle never installs on a device the native code can't run on.
+android_min_sdk_version = 28
+
+[bundle]
+# Stable app id: changing it later makes Android treat the app as a different install.
+identifier = "dev.hebububu.vrcpulse"
+publisher = "Hebububu"
+
+[android]
+min_sdk = 28
+target_sdk = 35
+# dx 0.7.10's Gradle template pulls com.google.android.material:material:1.13.0,
+# which requires compileSdk 35 (dx defaults to 34).
+compile_sdk = 35
 
 [web.app]
 

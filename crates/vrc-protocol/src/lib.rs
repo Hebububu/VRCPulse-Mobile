@@ -6,10 +6,14 @@
 
 pub mod auth;
 pub mod error;
+pub mod friends;
+pub mod location;
 pub mod request;
 pub mod user;
 
 pub use auth::{LoginReply, TwoFactorMethod};
+pub use friends::Friend;
+pub use location::{Access, Instance, Location};
 pub use request::{Method, Request};
 pub use user::{CurrentUser, UserStatus};
 

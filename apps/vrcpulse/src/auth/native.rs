@@ -4,9 +4,10 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use vrc_engine::{global, AuthError, AuthSession, CurrentUser, Password, TwoFactorMethod, UserStatus};
+use vrc_engine::{global, AuthError, AuthSession, CurrentUser, Friend, Password, TwoFactorMethod, UserStatus};
 
 use super::{secure_store, LoginStep, Profile, TwoFactorKind, VerifyError};
+use crate::live_friends::{platform_label, FriendsError, FriendsLoad, LiveFriend, LivePlace};
 use crate::mock::Status;
 
 fn session() -> Result<Arc<AuthSession>, String> {
@@ -62,6 +63,12 @@ pub async fn verify(kind: TwoFactorKind, code: String) -> Result<(Profile, bool)
     }
 }
 
+/// False on platforms whose secure-store shim isn't built yet (Android, iOS: T16),
+/// where the session is in memory and ends when the app closes.
+pub fn session_persists() -> bool {
+    session().map(|s| s.store_persistent()).unwrap_or(true)
+}
+
 pub async fn logout() -> Result<(), String> {
     run(|s| async move { s.logout().await }).await
 }
@@ -75,15 +82,45 @@ fn kind(method: &TwoFactorMethod) -> Option<TwoFactorKind> {
     }
 }
 
+/// Online friends (`GET auth/user/friends`, all pages).
+pub async fn friends_online() -> Result<FriendsLoad, FriendsError> {
+    match run_raw(|s| async move { s.friends_online().await }).await {
+        Ok(Ok(online)) => {
+            Ok(FriendsLoad { friends: online.friends.into_iter().map(live_friend).collect(), truncated: online.truncated })
+        }
+        Ok(Err(AuthError::SessionExpired)) => Err(FriendsError::Expired),
+        Ok(Err(e)) => Err(FriendsError::Other(e.user_message())),
+        Err(msg) => Err(FriendsError::Other(msg)),
+    }
+}
+
+fn live_friend(f: Friend) -> LiveFriend {
+    LiveFriend {
+        place: LivePlace::from_location(f.location()),
+        thumb_url: f.thumb_url().map(str::to_string),
+        platform: platform_label(&f.last_platform),
+        status: status(&f.status),
+        id: f.id,
+        display_name: f.display_name,
+        status_description: f.status_description,
+        favorite: false,
+        linkable: false,
+    }
+}
+
+fn status(s: &UserStatus) -> Status {
+    match s {
+        UserStatus::JoinMe => Status::JoinMe,
+        UserStatus::AskMe => Status::AskMe,
+        UserStatus::Busy => Status::Busy,
+        UserStatus::Offline => Status::Offline,
+        UserStatus::Active | UserStatus::Other(_) => Status::Online,
+    }
+}
+
 fn profile(user: CurrentUser) -> Profile {
     Profile {
-        status: match user.status {
-            UserStatus::JoinMe => Status::JoinMe,
-            UserStatus::AskMe => Status::AskMe,
-            UserStatus::Busy => Status::Busy,
-            UserStatus::Offline => Status::Offline,
-            UserStatus::Active | UserStatus::Other(_) => Status::Online,
-        },
+        status: status(&user.status),
         id: user.id,
         display_name: user.display_name,
         status_desc: user.status_description,

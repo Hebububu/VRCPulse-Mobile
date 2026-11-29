@@ -5,7 +5,7 @@ use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, SET_COOKIE}
 use reqwest::StatusCode;
 use serde_json::Value;
 use vrc_protocol::auth::{self, LoginReply, TwoFactorMethod};
-use vrc_protocol::{error::error_message, CurrentUser, Method, Request};
+use vrc_protocol::{error::error_message, friends, CurrentUser, Friend, Method, Request};
 
 use crate::cookies::SessionCookies;
 use crate::error::ClientError;
@@ -124,6 +124,14 @@ impl VrcClient {
         let result = self.send(&auth::logout()).await.map(|_| ());
         self.set_cookies(SessionCookies::default());
         result
+    }
+
+    // ---- friends ----
+
+    /// One page of `GET auth/user/friends` with the session cookies.
+    pub async fn friends_page(&self, offline: bool, n: u32, offset: u32) -> Result<Vec<Friend>, ClientError> {
+        let body = self.send(&friends::friends_page(offline, n, offset)).await?;
+        friends::parse_friends_page(&body).ok_or_else(|| ClientError::Decode("friends list is not an array".into()))
     }
 
     // ---- transport ----

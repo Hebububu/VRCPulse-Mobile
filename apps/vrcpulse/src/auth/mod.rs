@@ -103,6 +103,20 @@ pub enum VerifyError {
 }
 
 const NOT_SAVED: &str = "Signed in, but this device couldn't save the session. You'll need to sign in again next time.";
+/// Shown while the platform has no persistent secure store yet (Android/iOS until T16).
+const MEMORY_ONLY: &str = "Signed in until the app closes. You'll need to sign in again next time.";
+
+const SESSION_EXPIRED: &str = "Your session expired. Sign in again.";
+
+fn session_notice(persisted: bool) -> Option<String> {
+    if !persisted {
+        Some(NOT_SAVED.to_string())
+    } else if !backend::session_persists() {
+        Some(MEMORY_ONLY.to_string())
+    } else {
+        None
+    }
+}
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum AuthStatus {
@@ -152,7 +166,7 @@ impl Auth {
     pub fn signed_in(self, profile: Profile, persisted: bool) {
         let (mut status, mut me, mut notice) = (self.status, self.me, self.notice);
         // A notice from an earlier session (failed sign-out, unsaved session) is stale.
-        notice.set((!persisted).then(|| NOT_SAVED.to_string()));
+        notice.set(session_notice(persisted));
         me.with_mut(|m| {
             m.name = profile.display_name.clone();
             m.status = profile.status;
@@ -168,6 +182,17 @@ impl Auth {
     /// user to Login; if the saved session couldn't be removed the user stays signed
     /// in and sees why, rather than a sign-out that silently didn't happen.
     pub fn sign_out(self) {
+        self.sign_out_with(None);
+    }
+
+    /// The server rejected the session (401) outside the login flow: forget it on
+    /// this device and return to Login with an explanation.
+    pub fn session_expired(self) {
+        self.sign_out_with(Some(SESSION_EXPIRED.to_string()));
+    }
+
+    /// Signs out; `login_notice` is shown on the login screen afterwards.
+    fn sign_out_with(self, login_notice: Option<String>) {
         let (mut status, mut me, mut notice, mut signing_out) = (self.status, self.me, self.notice, self.signing_out);
         if signing_out() {
             return;
@@ -178,7 +203,7 @@ impl Auth {
                 Ok(()) => {
                     notice.set(None);
                     me.set(MeState::default());
-                    status.set(AuthStatus::SignedOut { notice: None });
+                    status.set(AuthStatus::SignedOut { notice: login_notice });
                 }
                 Err(msg) => notice.set(Some(format!("Sign-out didn't finish: {msg}"))),
             }

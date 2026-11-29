@@ -9,6 +9,8 @@ edition = "2021"
 [dependencies]
 # Pinned to match the dx CLI version (dioxus-cli 0.7.10). Bump both together.
 dioxus = { version = "=0.7.10", features = ["router"] }
+# Pure API types (location parsing, access labels); no I/O, so it builds for web too.
+vrc-protocol = { workspace = true }
 
 # The VRChat engine runs natively (desktop, Android, iOS). The web build is a design
 # preview only: browsers can't send VRChat's cookies cross-origin, so it uses a demo

@@ -4,7 +4,8 @@
 //! anywhere.
 
 use super::{LoginStep, Profile, TwoFactorKind, VerifyError};
-use crate::mock::Status;
+use crate::live_friends::{self, FriendsError, FriendsLoad};
+use crate::mock::{self, Status};
 
 pub async fn resume() -> Result<Option<Profile>, String> {
     Ok(None)
@@ -19,6 +20,14 @@ pub async fn login(username: String, password: String) -> Result<LoginStep, Stri
 
 pub async fn verify(_kind: TwoFactorKind, _code: String) -> Result<(Profile, bool), VerifyError> {
     Ok((demo_profile("You"), true))
+}
+
+pub async fn friends_online() -> Result<FriendsLoad, FriendsError> {
+    Ok(FriendsLoad { friends: live_friends::from_mock(mock::friends()), truncated: false })
+}
+
+pub fn session_persists() -> bool {
+    true
 }
 
 pub async fn logout() -> Result<(), String> {

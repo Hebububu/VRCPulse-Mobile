@@ -84,7 +84,7 @@ impl AuthError {
         }
     }
 
-    fn from_client(e: ClientError) -> Self {
+    pub(crate) fn from_client(e: ClientError) -> Self {
         match e {
             ClientError::AuthFailure(_) => Self::SessionExpired,
             ClientError::RateLimited => Self::RateLimited,
@@ -117,6 +117,11 @@ impl AuthSession {
 
     pub fn client(&self) -> &VrcClient {
         &self.client
+    }
+
+    /// False when the session is kept in memory only and ends with the process.
+    pub fn store_persistent(&self) -> bool {
+        self.store.persistent()
     }
 
     pub fn generation(&self) -> u64 {

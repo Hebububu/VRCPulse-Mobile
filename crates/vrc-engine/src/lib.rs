@@ -2,12 +2,14 @@
 //! through `vrc-client`. Platform services come in through the traits in [`ports`].
 
 pub mod auth;
+pub mod friends;
 pub mod global;
 pub mod ports;
 
 pub use auth::{AuthError, AuthSession, LoginStep, SignedIn, SESSION_KEY};
+pub use friends::{OnlineFriends, MAX_PAGES};
 pub use ports::{MemoryStore, SecureStore, StoreError};
 
 /// Types hosts need without depending on the lower crates directly.
 pub use vrc_client::{Password, SessionCookies, VrcClient, USER_AGENT};
-pub use vrc_protocol::{CurrentUser, TwoFactorMethod, UserStatus};
+pub use vrc_protocol::{Access, CurrentUser, Friend, Instance, Location, TwoFactorMethod, UserStatus};
