@@ -9,13 +9,25 @@ pub enum Method {
 }
 
 /// A transport-neutral description of one API call. `vrc-client` turns it into HTTP.
-#[derive(Debug, Clone, PartialEq)]
+/// `Debug` hides the body: auth bodies carry one-time codes.
+#[derive(Clone, PartialEq)]
 pub struct Request {
     pub method: Method,
     /// Path relative to [`crate::API_BASE`], without a leading slash.
     pub path: String,
     pub query: Vec<(String, String)>,
     pub body: Option<Value>,
+}
+
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("query", &self.query)
+            .field("body", &self.body.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl Request {

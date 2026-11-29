@@ -5,9 +5,9 @@ pub mod auth;
 pub mod global;
 pub mod ports;
 
-pub use auth::{AuthError, AuthSession, LoginStep, SESSION_KEY};
+pub use auth::{AuthError, AuthSession, LoginStep, SignedIn, SESSION_KEY};
 pub use ports::{MemoryStore, SecureStore, StoreError};
 
 /// Types hosts need without depending on the lower crates directly.
-pub use vrc_client::{Password, VrcClient, USER_AGENT};
+pub use vrc_client::{Password, SessionCookies, VrcClient, USER_AGENT};
 pub use vrc_protocol::{CurrentUser, TwoFactorMethod, UserStatus};

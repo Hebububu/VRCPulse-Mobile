@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use vrc_engine::{global, AuthError, AuthSession, CurrentUser, Password, TwoFactorMethod, UserStatus};
 
-use super::{secure_store, LoginStep, Profile, TwoFactorKind};
+use super::{secure_store, LoginStep, Profile, TwoFactorKind, VerifyError};
 use crate::mock::Status;
 
 fn session() -> Result<Arc<AuthSession>, String> {
@@ -14,17 +14,23 @@ fn session() -> Result<Arc<AuthSession>, String> {
 }
 
 /// Runs `f` against the session on the engine runtime.
-async fn run<T, F, Fut>(f: F) -> Result<T, String>
+async fn run_raw<T, F, Fut>(f: F) -> Result<Result<T, AuthError>, String>
 where
     T: Send + 'static,
     F: FnOnce(Arc<AuthSession>) -> Fut,
     Fut: Future<Output = Result<T, AuthError>> + Send + 'static,
 {
     let fut = f(session()?);
-    match global::spawn(fut).await {
-        Ok(result) => result.map_err(|e| e.user_message()),
-        Err(_) => Err("Something went wrong. Try again.".into()),
-    }
+    global::spawn(fut).await.map_err(|_| "Something went wrong. Try again.".to_string())
+}
+
+async fn run<T, F, Fut>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(Arc<AuthSession>) -> Fut,
+    Fut: Future<Output = Result<T, AuthError>> + Send + 'static,
+{
+    run_raw(f).await?.map_err(|e| e.user_message())
 }
 
 pub async fn resume() -> Result<Option<Profile>, String> {
@@ -35,24 +41,29 @@ pub async fn login(username: String, password: String) -> Result<LoginStep, Stri
     let password = Password::new(password);
     let step = run(|s| async move { s.login(&username, password).await }).await?;
     Ok(match step {
-        vrc_engine::LoginStep::SignedIn(user) => LoginStep::SignedIn(profile(*user)),
+        vrc_engine::LoginStep::SignedIn(signed) => LoginStep::SignedIn { persisted: signed.persisted, profile: profile(signed.user) },
         vrc_engine::LoginStep::NeedsTwoFactor(methods) => {
             LoginStep::NeedsTwoFactor(methods.iter().filter_map(kind).collect())
         }
     })
 }
 
-pub async fn verify(kind: TwoFactorKind, code: String) -> Result<Profile, String> {
+pub async fn verify(kind: TwoFactorKind, code: String) -> Result<(Profile, bool), VerifyError> {
     let method = match kind {
         TwoFactorKind::Totp => TwoFactorMethod::Totp,
         TwoFactorKind::EmailOtp => TwoFactorMethod::EmailOtp,
         TwoFactorKind::Recovery => TwoFactorMethod::Otp,
     };
-    run(|s| async move { s.verify_two_factor(&method, &code).await }).await.map(profile)
+    match run_raw(|s| async move { s.verify_two_factor(&method, &code).await }).await {
+        Ok(Ok(signed)) => Ok((profile(signed.user), signed.persisted)),
+        Ok(Err(e @ AuthError::SessionExpired)) => Err(VerifyError::Restart(e.user_message())),
+        Ok(Err(e)) => Err(VerifyError::Retry(e.user_message())),
+        Err(msg) => Err(VerifyError::Retry(msg)),
+    }
 }
 
-pub async fn logout() {
-    let _ = run(|s| async move { s.logout().await }).await;
+pub async fn logout() -> Result<(), String> {
+    run(|s| async move { s.logout().await }).await
 }
 
 fn kind(method: &TwoFactorMethod) -> Option<TwoFactorKind> {

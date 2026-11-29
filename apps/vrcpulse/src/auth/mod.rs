@@ -1,6 +1,7 @@
 //! Sign-in state for the UI. The real work happens in `vrc-engine` (native builds) or a
 //! demo stand-in (web preview); both expose the same async functions in `backend`.
 
+use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 
 use crate::me_state::{use_me, MeState};
@@ -43,7 +44,7 @@ impl TwoFactorKind {
     pub fn prompt(self) -> &'static str {
         match self {
             Self::Totp => "Enter the code from your authenticator app for",
-            Self::EmailOtp => "We sent a code to the email address on the VRChat account",
+            Self::EmailOtp => "Enter the code VRChat sent to the email address on the account",
             Self::Recovery => "Enter one of your saved recovery codes for",
         }
     }
@@ -59,7 +60,7 @@ impl TwoFactorKind {
     pub fn switch_label(self) -> &'static str {
         match self {
             Self::Totp => "Use your authenticator app instead",
-            Self::EmailOtp => "Email me a code instead",
+            Self::EmailOtp => "Use the code from your email instead",
             Self::Recovery => "Use a recovery code instead",
         }
     }
@@ -86,10 +87,22 @@ impl TwoFactorKind {
 /// Result of submitting username and password.
 #[derive(Clone, PartialEq, Debug)]
 pub enum LoginStep {
-    SignedIn(Profile),
+    /// `persisted` is false when the device couldn't save the session.
+    SignedIn { profile: Profile, persisted: bool },
     /// Methods in preference order; the first is shown by default.
     NeedsTwoFactor(Vec<TwoFactorKind>),
 }
+
+/// Why a second-factor submission failed.
+#[derive(Clone, PartialEq, Debug)]
+pub enum VerifyError {
+    /// Stay on the code step (wrong code, network, ...).
+    Retry(String),
+    /// The pending challenge expired: go back to the password step.
+    Restart(String),
+}
+
+const NOT_SAVED: &str = "Signed in, but this device couldn't save the session. You'll need to sign in again next time.";
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum AuthStatus {
@@ -110,10 +123,15 @@ impl AuthStatus {
     }
 }
 
-/// Handle for reading and changing sign-in state from any component.
+/// Handle for reading and changing sign-in state from any component. Its signals and
+/// tasks belong to the app root, so leaving a screen never cancels a sign-out half way.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Auth {
     pub status: Signal<AuthStatus>,
+    /// True while a sign-out is running; screens disable their Sign out rows.
+    pub signing_out: Signal<bool>,
+    /// App-wide message (failed sign-out, session not saved), shown by the tab shell.
+    pub notice: Signal<Option<String>>,
     me: Signal<MeState>,
 }
 
@@ -122,17 +140,19 @@ impl Auth {
     pub fn resume(self) {
         let mut status = self.status;
         status.set(AuthStatus::Checking);
-        spawn(async move {
+        spawn_forever(async move {
             match backend::resume().await {
-                Ok(Some(profile)) => self.signed_in(profile),
+                Ok(Some(profile)) => self.signed_in(profile, true),
                 Ok(None) => status.set(AuthStatus::SignedOut { notice: None }),
                 Err(msg) => status.set(AuthStatus::SignedOut { notice: Some(msg) }),
             }
         });
     }
 
-    pub fn signed_in(self, profile: Profile) {
-        let (mut status, mut me) = (self.status, self.me);
+    pub fn signed_in(self, profile: Profile, persisted: bool) {
+        let (mut status, mut me, mut notice) = (self.status, self.me, self.notice);
+        // A notice from an earlier session (failed sign-out, unsaved session) is stale.
+        notice.set((!persisted).then(|| NOT_SAVED.to_string()));
         me.with_mut(|m| {
             m.name = profile.display_name.clone();
             m.status = profile.status;
@@ -144,11 +164,26 @@ impl Auth {
         status.set(AuthStatus::SignedIn(profile));
     }
 
-    pub async fn sign_out(self) {
-        backend::logout().await;
-        let (mut status, mut me) = (self.status, self.me);
-        me.set(MeState::default());
-        status.set(AuthStatus::SignedOut { notice: None });
+    /// Signs out on the app root's task. On success the tab shell's guard sends the
+    /// user to Login; if the saved session couldn't be removed the user stays signed
+    /// in and sees why, rather than a sign-out that silently didn't happen.
+    pub fn sign_out(self) {
+        let (mut status, mut me, mut notice, mut signing_out) = (self.status, self.me, self.notice, self.signing_out);
+        if signing_out() {
+            return;
+        }
+        signing_out.set(true);
+        spawn_forever(async move {
+            match backend::logout().await {
+                Ok(()) => {
+                    notice.set(None);
+                    me.set(MeState::default());
+                    status.set(AuthStatus::SignedOut { notice: None });
+                }
+                Err(msg) => notice.set(Some(format!("Sign-out didn't finish: {msg}"))),
+            }
+            signing_out.set(false);
+        });
     }
 }
 
@@ -156,11 +191,35 @@ impl Auth {
 /// `App`, after the profile provider.
 pub fn use_auth_provider() -> Auth {
     let me = use_me();
-    let auth = use_context_provider(|| Auth { status: Signal::new(AuthStatus::Checking), me });
+    // Owned by the root scope, where `spawn_forever` tasks run, not by `App`.
+    let auth = use_context_provider(|| Auth {
+        status: Signal::new_in_scope(AuthStatus::Checking, ScopeId::ROOT),
+        signing_out: Signal::new_in_scope(false, ScopeId::ROOT),
+        notice: Signal::new_in_scope(None, ScopeId::ROOT),
+        me,
+    });
     use_hook(move || auth.resume());
     auth
 }
 
 pub fn use_auth() -> Auth {
     use_context::<Auth>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TwoFactorKind;
+
+    #[test]
+    fn code_validation_boundaries() {
+        assert!(TwoFactorKind::Totp.is_valid("123456"));
+        assert!(!TwoFactorKind::Totp.is_valid("12345"));
+        assert!(!TwoFactorKind::Totp.is_valid("1234567"));
+        assert!(!TwoFactorKind::EmailOtp.is_valid("12a456"));
+        assert!(!TwoFactorKind::EmailOtp.is_valid(""));
+        assert!(TwoFactorKind::Recovery.is_valid("abcd-1234"));
+        assert!(TwoFactorKind::Recovery.is_valid("abcd1234"));
+        assert!(!TwoFactorKind::Recovery.is_valid("abcd-123"));
+        assert!(!TwoFactorKind::Recovery.is_valid("abcd-12#4"));
+    }
 }

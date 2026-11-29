@@ -4,7 +4,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 
 use crate::auth::{use_auth, AuthStatus};
-use crate::components::{Icon, IconName};
+use crate::components::{Icon, IconName, Toast};
 use crate::mock;
 use crate::Route;
 
@@ -37,15 +37,16 @@ fn tab_for(route: &Route) -> Option<Tab> {
 }
 
 /// App shell for signed-in screens: scrolling content plus a bottom tab bar.
-/// Signed-out visitors (including deep links) are sent to the login screen, which
-/// also covers the brief restore at launch.
+/// Signed-out visitors (including deep links) are sent to the login screen. While the
+/// saved session is still being restored the shell renders nothing and keeps the
+/// route, so a deep link opened at launch lands where it pointed.
 #[component]
 pub fn TabLayout() -> Element {
     let nav = use_navigator();
     let auth = use_auth();
     let signed_in = matches!(*auth.status.read(), AuthStatus::SignedIn(_));
     use_effect(move || {
-        if !matches!(*auth.status.read(), AuthStatus::SignedIn(_)) {
+        if matches!(*auth.status.read(), AuthStatus::SignedOut { .. }) {
             nav.replace(Route::Login {});
         }
     });
@@ -71,6 +72,7 @@ pub fn TabLayout() -> Element {
     rsx! {
         div { class: "shell",
             main { class: "content", Outlet::<Route> {} }
+            Toast { msg: auth.notice }
             nav { class: "tabbar",
                 for (tab, to, icon, label) in tabs {
                     Link {

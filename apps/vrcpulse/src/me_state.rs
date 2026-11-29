@@ -55,7 +55,8 @@ impl Default for MeState {
 
 /// Provides the profile signal to the app. Call once in `App`.
 pub fn use_me_provider() -> Signal<MeState> {
-    use_context_provider(|| Signal::new(MeState::default()))
+    // Root-owned: sign-in and sign-out update it from `spawn_forever` tasks.
+    use_context_provider(|| Signal::new_in_scope(MeState::default(), ScopeId::ROOT))
 }
 
 pub fn use_me() -> Signal<MeState> {

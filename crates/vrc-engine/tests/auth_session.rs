@@ -49,8 +49,9 @@ async fn two_factor_login_persists_only_cookies_and_resume_restores_it() {
     assert_eq!(step, LoginStep::NeedsTwoFactor(vec![TwoFactorMethod::EmailOtp]));
     assert_eq!(store.load(SESSION_KEY).unwrap(), None, "nothing saved before the second factor");
 
-    let user = s.verify_two_factor(&TwoFactorMethod::EmailOtp, "123456").await.unwrap();
-    assert_eq!(user.display_name, "Ari");
+    let signed = s.verify_two_factor(&TwoFactorMethod::EmailOtp, "123456").await.unwrap();
+    assert_eq!(signed.user.display_name, "Ari");
+    assert!(signed.persisted);
     let saved = store.load(SESSION_KEY).unwrap().unwrap();
     assert!(saved.contains("authcookie_1") && saved.contains("tfa_1"));
     assert!(!saved.contains("hunter2"), "password must never be stored");

@@ -3,6 +3,7 @@
 //! two (design doc premise 6), and can tell exactly when the server clears one.
 
 use std::fmt;
+use std::time::SystemTime;
 
 use crate::secrets::{AuthCookie, TwoFactorCookie};
 
@@ -38,19 +39,36 @@ impl SessionCookies {
         (!parts.is_empty()).then(|| parts.join("; "))
     }
 
-    /// Applies one `Set-Cookie` header. Other cookie names are ignored. An empty value,
-    /// `Max-Age=0` or a past `Expires` clears the cookie.
+    /// Applies one `Set-Cookie` header. Other cookie names are ignored. An empty or
+    /// invalid value, `Max-Age<=0`, or (without `Max-Age`) a past `Expires` clears the
+    /// cookie, following RFC 6265's precedence of `Max-Age` over `Expires`.
     pub fn absorb_set_cookie(&mut self, header: &str) {
         let mut attrs = header.split(';').map(str::trim);
         let Some((name, value)) = attrs.next().and_then(|nv| nv.split_once('=')) else {
             return;
         };
         let value = value.trim().trim_matches('"');
-        let cleared = value.is_empty()
-            || attrs.any(|a| {
-                let lower = a.to_ascii_lowercase();
-                lower == "max-age=0" || lower.starts_with("max-age=-") || lower.contains("1970")
-            });
+        let mut max_age: Option<i64> = None;
+        let mut expires_past = false;
+        for attr in attrs {
+            let (key, val) = attr.split_once('=').unwrap_or((attr, ""));
+            match key.trim().to_ascii_lowercase().as_str() {
+                "max-age" => max_age = val.trim().parse().ok(),
+                "expires" => {
+                    // Also accept the Netscape form `Thu, 01-Jan-1970 ...` by undashing it
+                    // into the IMF-fixdate form httpdate parses.
+                    let date = val.trim();
+                    let parsed = httpdate::parse_http_date(date).or_else(|_| httpdate::parse_http_date(&date.replace('-', " ")));
+                    expires_past = parsed.is_ok_and(|t| t <= SystemTime::now());
+                }
+                _ => {}
+            }
+        }
+        let expired = match max_age {
+            Some(secs) => secs <= 0,
+            None => expires_past,
+        };
+        let cleared = !is_cookie_value(value) || expired;
         match name.trim() {
             "auth" => self.auth = (!cleared).then(|| AuthCookie::new(value)),
             "twoFactorAuth" => self.two_factor = (!cleared).then(|| TwoFactorCookie::new(value)),
@@ -79,8 +97,10 @@ impl SessionCookies {
         let mut cookies = Self::default();
         for line in s.lines() {
             match line.split_once('=') {
-                Some(("auth", v)) if !v.is_empty() => cookies.auth = Some(AuthCookie::new(v)),
-                Some(("twoFactorAuth", v)) if !v.is_empty() => cookies.two_factor = Some(TwoFactorCookie::new(v)),
+                // A corrupted value would make every request fail to build, login
+                // included, so it is dropped rather than loaded.
+                Some(("auth", v)) if is_cookie_value(v) => cookies.auth = Some(AuthCookie::new(v)),
+                Some(("twoFactorAuth", v)) if is_cookie_value(v) => cookies.two_factor = Some(TwoFactorCookie::new(v)),
                 _ => {}
             }
         }
@@ -88,9 +108,39 @@ impl SessionCookies {
     }
 }
 
+/// Non-empty RFC 6265 cookie value: printable ASCII without space, `"`, `,`, `;` or `\`.
+/// Anything else is dropped (an empty value is how servers clear a cookie).
+fn is_cookie_value(v: &str) -> bool {
+    !v.is_empty() && v.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b',' | b';' | b'\\'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn past_expires_clears_and_max_age_wins() {
+        let mut c = SessionCookies::default();
+        c.absorb_set_cookie("auth=a1");
+        c.absorb_set_cookie("auth=gone; Expires=Sat, 01 Jan 2000 00:00:00 GMT");
+        assert!(c.auth.is_none(), "any past Expires clears");
+
+        c.absorb_set_cookie("auth=live; Max-Age=3600; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+        assert_eq!(c.auth.as_ref().map(|a| a.expose()), Some("live"), "a positive Max-Age wins over Expires");
+
+        c.absorb_set_cookie("auth=gone2; Expires=Thu, 01-Jan-1970 00:00:00 GMT");
+        assert!(c.auth.is_none(), "the Netscape dashed date form also clears");
+
+        c.absorb_set_cookie("auth=kept; Path=/1970");
+        assert_eq!(c.auth.as_ref().map(|a| a.expose()), Some("kept"), "unrelated attributes don't clear");
+    }
+
+    #[test]
+    fn corrupted_stored_value_is_dropped() {
+        let c = SessionCookies::from_store_string("auth=ok_1\ntwoFactorAuth=bad value\n");
+        assert_eq!(c.auth.as_ref().map(|a| a.expose()), Some("ok_1"));
+        assert!(c.two_factor.is_none());
+    }
 
     #[test]
     fn absorbs_and_clears() {

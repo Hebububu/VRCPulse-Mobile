@@ -2,7 +2,7 @@
 /// (design doc §1).
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ClientError {
-    /// 401/403: the credentials or session were rejected.
+    /// 401: the credentials or session were rejected.
     #[error("not authorized: {0}")]
     AuthFailure(String),
     /// 429 after the retry budget was spent.

@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::components::{Avatar, ChoiceRow, NavRow, Section};
+use crate::components::{Avatar, ChoiceRow, NavRow, Section, SignOutRow};
 use crate::me_state::use_me;
 use crate::mock::{self, Membership, Status};
 use crate::Route;
@@ -8,7 +8,6 @@ use crate::Route;
 /// Your own page: quick status, then links to everything you manage.
 #[component]
 pub fn Me() -> Element {
-    let nav = use_navigator();
     let mut me = use_me();
     let state = me();
 
@@ -65,9 +64,7 @@ pub fn Me() -> Element {
         }
 
         div { class: "list end",
-            button { class: "row action danger", onclick: move |_| { nav.replace(Route::Login {}); },
-                span { class: "row-main", "Sign out" }
-            }
+            SignOutRow {}
         }
     }
 }

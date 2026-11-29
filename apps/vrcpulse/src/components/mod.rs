@@ -10,6 +10,7 @@ mod media;
 mod rows;
 mod section;
 mod sheet;
+mod sign_out;
 mod tab_layout;
 mod tab_strip;
 
@@ -25,5 +26,6 @@ pub use media::{MediaTile, Thumb};
 pub use rows::{CheckRow, EntityRow, KeyValue, NavRow, ToggleRow};
 pub use section::Section;
 pub use sheet::{ActionSheet, BottomSheet, ConfirmSheet, SheetAction};
+pub use sign_out::SignOutRow;
 pub use tab_layout::TabLayout;
 pub use tab_strip::TabStrip;

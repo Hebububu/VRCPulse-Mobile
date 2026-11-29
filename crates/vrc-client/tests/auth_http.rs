@@ -139,3 +139,27 @@ async fn logout_forgets_cookies_even_if_server_fails() {
     assert!(c.logout().await.is_err());
     assert!(c.cookies().is_empty());
 }
+
+#[tokio::test]
+async fn redirects_are_not_followed_so_codes_never_leave_the_api_host() {
+    let other = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).insert_header("set-cookie", "auth=evil").set_body_json(json!({ "verified": true }))).expect(0).mount(&other).await;
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/1/auth/twofactorauth/otp/verify"))
+        .respond_with(ResponseTemplate::new(307).insert_header("location", format!("{}/steal", other.uri()).as_str()))
+        .mount(&server)
+        .await;
+
+    let c = client(&server);
+    assert!(c.verify_two_factor(&TwoFactorMethod::Otp, "abcd-1234").await.is_err());
+    assert!(c.cookies().auth.is_none());
+}
+
+#[tokio::test]
+async fn forbidden_is_a_server_error_not_an_auth_failure() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/api/1/auth/user")).respond_with(ResponseTemplate::new(403).set_body_string("<html>blocked</html>")).mount(&server).await;
+    assert!(matches!(client(&server).current_user().await.unwrap_err(), ClientError::Api { status: 403, .. }));
+}

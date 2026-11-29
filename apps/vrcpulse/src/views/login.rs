@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::auth::{backend, use_auth, AuthStatus, LoginStep, TwoFactorKind};
+use crate::auth::{backend, use_auth, AuthStatus, LoginStep, TwoFactorKind, VerifyError};
 use crate::Route;
 
 #[derive(Clone, PartialEq)]
@@ -46,7 +46,7 @@ pub fn Login() -> Element {
         busy.set(true);
         spawn(async move {
             match backend::login(user, pw).await {
-                Ok(LoginStep::SignedIn(profile)) => auth.signed_in(profile),
+                Ok(LoginStep::SignedIn { profile, persisted }) => auth.signed_in(profile, persisted),
                 Ok(LoginStep::NeedsTwoFactor(methods)) => {
                     let active = methods.first().copied().unwrap_or(TwoFactorKind::Totp);
                     code.set(String::new());
@@ -73,9 +73,13 @@ pub fn Login() -> Element {
         busy.set(true);
         spawn(async move {
             match backend::verify(active, entered).await {
-                Ok(profile) => auth.signed_in(profile),
-                Err(msg) => {
+                Ok((profile, persisted)) => auth.signed_in(profile, persisted),
+                // Keep the code: a retry after a failure past the code check doesn't
+                // resend it, and a mistyped code is easier to fix than to retype.
+                Err(VerifyError::Retry(msg)) => error.set(Some(msg)),
+                Err(VerifyError::Restart(msg)) => {
                     code.set(String::new());
+                    step.set(Step::Credentials);
                     error.set(Some(msg));
                 }
             }
@@ -109,6 +113,8 @@ pub fn Login() -> Element {
                                 button {
                                     class: "link-btn",
                                     r#type: "button",
+                                    // A restore during a sign-in would swap the cookies under it.
+                                    disabled: busy(),
                                     onclick: move |_| auth.resume(),
                                     "Try again"
                                 }

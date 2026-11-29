@@ -22,6 +22,10 @@ pub const USER_AGENT: &str = concat!(
 /// 429 policy: wait 500 ms, then 1 s, then give up.
 const RETRY_BASE: Duration = Duration::from_millis(500);
 const MAX_RETRIES: u32 = 2;
+/// Longest `Retry-After` we wait out inside one call.
+const MAX_RETRY_WAIT: Duration = Duration::from_secs(5);
+/// Largest response body we accept. Auth payloads are a few KB.
+const MAX_BODY: usize = 4 * 1024 * 1024;
 
 /// HTTP client for the VRChat API. Holds the session cookies; cheap to share behind an
 /// `Arc`. Cookie state lives in a short-lived lock that is never held across `.await`.
@@ -42,6 +46,9 @@ impl VrcClient {
     pub fn with_base_url(base_url: impl Into<String>) -> Result<Self, ClientError> {
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
+            // Never follow redirects: a 307/308 would replay a 2FA code to wherever it
+            // points, and cookies from that host would be taken as VRChat's.
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .build()
@@ -128,7 +135,7 @@ impl VrcClient {
     async fn send_with(&self, req: &Request, authorization: Option<String>) -> Result<Value, ClientError> {
         let mut attempt = 0;
         loop {
-            let response = self.build(req, authorization.as_deref())?.send().await.map_err(network_error)?;
+            let mut response = self.build(req, authorization.as_deref())?.send().await.map_err(network_error)?;
             self.absorb_cookies(response.headers());
             let status = response.status();
 
@@ -136,12 +143,27 @@ impl VrcClient {
                 if attempt >= MAX_RETRIES {
                     return Err(ClientError::RateLimited);
                 }
-                tokio::time::sleep(self.retry_base * 2u32.pow(attempt)).await;
+                // Honor Retry-After when VRChat sends one; give up if it asks for longer
+                // than an interactive caller should wait.
+                let wait = match retry_after(response.headers()) {
+                    Some(d) if d > MAX_RETRY_WAIT => return Err(ClientError::RateLimited),
+                    Some(d) => d.max(self.retry_base * 2u32.pow(attempt)),
+                    None => self.retry_base * 2u32.pow(attempt),
+                };
+                tokio::time::sleep(wait).await;
                 attempt += 1;
                 continue;
             }
 
-            let text = response.text().await.map_err(network_error)?;
+            // Read at most MAX_BODY bytes so a broken gateway can't exhaust phone memory.
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(network_error)? {
+                if bytes.len() + chunk.len() > MAX_BODY {
+                    return Err(ClientError::Decode("response too large".into()));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            let text = String::from_utf8_lossy(&bytes);
             let body: Value = if text.trim().is_empty() {
                 Value::Null
             } else {
@@ -157,7 +179,10 @@ impl VrcClient {
             }
             let message = error_message(&body).unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string());
             return Err(match status {
-                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ClientError::AuthFailure(message),
+                // Only 401 means the session or credentials were rejected. A 403 also
+                // comes from edge gateways (Cloudflare, WAF) while the cookie is still
+                // good, so treating it as expiry would wipe a valid saved session.
+                StatusCode::UNAUTHORIZED => ClientError::AuthFailure(message),
                 _ => ClientError::Api { status: status.as_u16(), message },
             });
         }
@@ -192,6 +217,12 @@ impl VrcClient {
             }
         }
     }
+}
+
+/// `Retry-After` in seconds (the form VRChat uses); HTTP-date values are ignored.
+fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let secs: u64 = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim().parse().ok()?;
+    Some(Duration::from_secs(secs))
 }
 
 /// Header value flagged sensitive so reqwest/hyper never print it.

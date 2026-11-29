@@ -3,7 +3,7 @@
 //! "2fa" asks for a code first, and any well-formed code is accepted. Nothing is sent
 //! anywhere.
 
-use super::{LoginStep, Profile, TwoFactorKind};
+use super::{LoginStep, Profile, TwoFactorKind, VerifyError};
 use crate::mock::Status;
 
 pub async fn resume() -> Result<Option<Profile>, String> {
@@ -14,14 +14,16 @@ pub async fn login(username: String, password: String) -> Result<LoginStep, Stri
     if password == "2fa" {
         return Ok(LoginStep::NeedsTwoFactor(vec![TwoFactorKind::Totp, TwoFactorKind::Recovery]));
     }
-    Ok(LoginStep::SignedIn(demo_profile(&username)))
+    Ok(LoginStep::SignedIn { profile: demo_profile(&username), persisted: true })
 }
 
-pub async fn verify(_kind: TwoFactorKind, _code: String) -> Result<Profile, String> {
-    Ok(demo_profile("You"))
+pub async fn verify(_kind: TwoFactorKind, _code: String) -> Result<(Profile, bool), VerifyError> {
+    Ok((demo_profile("You"), true))
 }
 
-pub async fn logout() {}
+pub async fn logout() -> Result<(), String> {
+    Ok(())
+}
 
 fn demo_profile(name: &str) -> Profile {
     Profile {
