@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
-use crate::auth::use_auth;
+use crate::auth::{use_auth, AppError};
+use crate::i18n::{app_error_message, render, tr};
 use crate::components::{Icon, IconName, LiveFriendRow, Section};
 use crate::friends_state::use_friends;
 use crate::live_friends::{LiveFriend, LivePlace};
@@ -146,18 +147,18 @@ fn FriendsHeader(online_count: Option<usize>, loading: bool) -> Element {
 }
 
 #[component]
-fn ErrorLine(msg: String) -> Element {
+fn ErrorLine(msg: AppError) -> Element {
     let auth = use_auth();
     let store = use_friends();
     let loading = (store.loading)();
     rsx! {
         div { class: "notice inline-error", role: "alert",
-            span { "Couldn't load friends. {msg}" }
+            span { {format!("{} {}", tr!("friends-load-failed"), render(&app_error_message(&msg)))} }
             button {
                 class: "btn small",
                 disabled: loading,
                 onclick: move |_| store.refresh(auth),
-                "Retry"
+                {tr!("friends-retry")}
             }
         }
     }

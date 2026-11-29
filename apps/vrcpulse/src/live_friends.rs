@@ -125,7 +125,7 @@ pub enum FriendsError {
     /// 401: the session is gone. The UI signs out and returns to Login.
     Expired,
     /// Anything else (network, 403, 5xx, 429 after backoff). Keep the last list.
-    Other(String),
+    Other(crate::auth::AppError),
 }
 
 /// The demo's mock friends as live rows, so the web preview and the live list share

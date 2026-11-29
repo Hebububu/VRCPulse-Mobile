@@ -14,7 +14,7 @@ pub struct FriendsStore {
     /// A fetch is in flight; the refresh button is disabled meanwhile.
     pub loading: Signal<bool>,
     /// Last fetch failed; the previous list (if any) stays on screen.
-    pub error: Signal<Option<String>>,
+    pub error: Signal<Option<crate::auth::AppError>>,
     /// The page cap was hit and the list may be incomplete.
     pub truncated: Signal<bool>,
     /// Profile id the list belongs to, so another account never sees it.
@@ -63,7 +63,7 @@ impl FriendsStore {
                     list.set(None);
                     auth.session_expired();
                 }
-                Err(FriendsError::Other(msg)) => error.set(Some(msg)),
+                Err(FriendsError::Other(e)) => error.set(Some(e)),
             }
         });
     }

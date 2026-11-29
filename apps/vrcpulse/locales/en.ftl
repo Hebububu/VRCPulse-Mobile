@@ -42,3 +42,54 @@ sign-out-busy = Signing out…
 sign-out-title = Sign out?
 sign-out-message-two-factor = You'll need your password and two-factor code to sign in again. Alerts stop until you do.
 sign-out-message = You'll need your password to sign in again. Alerts stop until you do.
+
+## errors (English text must match the old AuthError::user_message; see test 7)
+error-invalid-credentials = Wrong username or password.
+error-code-rejected = That code didn't work. Check it and try again.
+error-unsupported-two-factor = Your account only offers a sign-in method VRCPulse doesn't support yet. Turn on an authenticator app or email codes in VRChat.
+error-session-expired = Your sign-in timed out. Enter your password again.
+error-store-locked = Secure storage is locked. Unlock your device and try again.
+error-store-failed = Secure storage on this device isn't working.
+error-network = Can't reach VRChat. Check your connection and try again.
+error-rate-limited = VRChat is limiting requests. Wait a minute and try again.
+error-server = VRChat returned an error: { $message }
+error-server-text = { $text }
+error-unexpected = VRChat sent a reply VRCPulse couldn't read. Try again.
+error-no-session = VRChat didn't start a session. Try signing in again.
+error-client-start = Couldn't start the VRChat client.
+error-internal = Something went wrong. Try again.
+
+## notices
+notice-not-saved = Signed in, but this device couldn't save the session. You'll need to sign in again next time.
+notice-memory-only = Signed in until the app closes. You'll need to sign in again next time.
+notice-session-expired = Your session expired. Sign in again.
+notice-sign-out-failed = Sign-out didn't finish:
+
+## login
+login-tagline = Your VRChat friends, in your pocket.
+login-signing-you-in = Signing you in…
+login-try-again = Try again
+login-username = Username or email
+login-password = Password
+login-signing-in = Signing in…
+login-sign-in = Sign in
+login-password-hint = Your password is only used to sign in. VRCPulse keeps the session, never the password.
+login-missing-credentials = Enter your VRChat username and password.
+login-verifying = Verifying…
+login-verify = Verify
+login-back = Back
+two-factor-prompt-totp = Enter the code from your authenticator app for { $name }
+two-factor-prompt-email = Enter the code VRChat sent to the email address on the account
+two-factor-prompt-recovery = Enter one of your saved recovery codes for { $name }
+two-factor-field-code = Verification code
+two-factor-field-recovery = Recovery code
+two-factor-switch-totp = Use your authenticator app instead
+two-factor-switch-email = Use the code from your email instead
+two-factor-switch-recovery = Use a recovery code instead
+two-factor-invalid-totp = Enter the 6-digit code from your authenticator app.
+two-factor-invalid-email = Enter the 6-digit code from the email.
+two-factor-invalid-recovery = Enter an 8-character recovery code.
+
+## friends
+friends-load-failed = Couldn't load friends.
+friends-retry = Retry

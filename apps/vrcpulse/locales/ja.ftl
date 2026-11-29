@@ -40,3 +40,54 @@ sign-out-busy = ログアウト中…
 sign-out-title = ログアウトしますか？
 sign-out-message-two-factor = 再度ログインするにはパスワードと二段階認証コードが必要です。ログインするまで通知は届きません。
 sign-out-message = 再度ログインするにはパスワードが必要です。ログインするまで通知は届きません。
+
+## errors
+error-invalid-credentials = ユーザー名またはパスワードが違います。
+error-code-rejected = コードが正しくありません。確認してもう一度お試しください。
+error-unsupported-two-factor = このアカウントには、VRCPulseがまだ対応していないログイン方法しかありません。VRChatで認証アプリかメールコードを有効にしてください。
+error-session-expired = ログインの有効期限が切れました。パスワードをもう一度入力してください。
+error-store-locked = セキュアストレージがロックされています。端末のロックを解除してもう一度お試しください。
+error-store-failed = この端末のセキュアストレージが動作していません。
+error-network = VRChatに接続できません。接続を確認してもう一度お試しください。
+error-rate-limited = VRChatがリクエストを制限しています。しばらく待ってからもう一度お試しください。
+error-server = VRChatのエラー: { $message }
+error-server-text = { $text }
+error-unexpected = VRChatからの応答を読み取れませんでした。もう一度お試しください。
+error-no-session = VRChatがセッションを開始しませんでした。もう一度ログインしてください。
+error-client-start = VRChatクライアントを起動できませんでした。
+error-internal = 問題が発生しました。もう一度お試しください。
+
+## notices
+notice-not-saved = ログインしましたが、この端末にセッションを保存できませんでした。次回はもう一度ログインが必要です。
+notice-memory-only = アプリを閉じるまでログイン状態が続きます。次回はもう一度ログインが必要です。
+notice-session-expired = セッションの有効期限が切れました。もう一度ログインしてください。
+notice-sign-out-failed = ログアウトを完了できませんでした:
+
+## login
+login-tagline = VRChatのフレンドを、ポケットに。
+login-signing-you-in = ログイン中…
+login-try-again = 再試行
+login-username = ユーザー名またはメールアドレス
+login-password = パスワード
+login-signing-in = ログイン中…
+login-sign-in = ログイン
+login-password-hint = パスワードはログインにのみ使われます。VRCPulseが保存するのはセッションだけで、パスワードは保存しません。
+login-missing-credentials = VRChatのユーザー名とパスワードを入力してください。
+login-verifying = 確認中…
+login-verify = 確認
+login-back = 戻る
+two-factor-prompt-totp = { $name } の認証アプリに表示されたコードを入力してください
+two-factor-prompt-email = VRChatがアカウントのメールアドレスに送ったコードを入力してください
+two-factor-prompt-recovery = { $name } の保存済みリカバリーコードを1つ入力してください
+two-factor-field-code = 認証コード
+two-factor-field-recovery = リカバリーコード
+two-factor-switch-totp = 認証アプリを使う
+two-factor-switch-email = メールのコードを使う
+two-factor-switch-recovery = リカバリーコードを使う
+two-factor-invalid-totp = 認証アプリの6桁のコードを入力してください。
+two-factor-invalid-email = メールに記載された6桁のコードを入力してください。
+two-factor-invalid-recovery = 8文字のリカバリーコードを入力してください。
+
+## friends
+friends-load-failed = フレンドを読み込めませんでした。
+friends-retry = 再試行

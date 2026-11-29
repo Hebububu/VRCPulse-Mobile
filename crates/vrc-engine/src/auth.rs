@@ -61,29 +61,19 @@ pub enum AuthError {
     Network(String),
     #[error("rate limited")]
     RateLimited,
+    /// A message from VRChat (or the HTTP status reason when it sent none).
     #[error("{0}")]
     Server(String),
+    /// VRChat's reply couldn't be read. Parser detail stays out of the error because it
+    /// can quote payload values.
+    #[error("unexpected response")]
+    Unexpected,
+    /// VRChat accepted the sign-in but returned no session cookie.
+    #[error("VRChat didn't return a session")]
+    NoSession,
 }
 
 impl AuthError {
-    /// Short sentence for the login screen.
-    pub fn user_message(&self) -> String {
-        match self {
-            Self::InvalidCredentials(m) if !m.is_empty() => m.clone(),
-            Self::InvalidCredentials(_) => "Wrong username or password.".into(),
-            Self::CodeRejected(_) => "That code didn't work. Check it and try again.".into(),
-            Self::UnsupportedTwoFactor(_) => {
-                "Your account only offers a sign-in method VRCPulse doesn't support yet. Turn on an authenticator app or email codes in VRChat.".into()
-            }
-            Self::SessionExpired => "Your sign-in timed out. Enter your password again.".into(),
-            Self::Store(StoreError::Unavailable(_)) => "Secure storage is locked. Unlock your device and try again.".into(),
-            Self::Store(StoreError::Failed(_)) => "Secure storage on this device isn't working.".into(),
-            Self::Network(_) => "Can't reach VRChat. Check your connection and try again.".into(),
-            Self::RateLimited => "VRChat is limiting requests. Wait a minute and try again.".into(),
-            Self::Server(m) => format!("VRChat returned an error: {m}"),
-        }
-    }
-
     pub(crate) fn from_client(e: ClientError) -> Self {
         match e {
             ClientError::AuthFailure(_) => Self::SessionExpired,
@@ -91,7 +81,7 @@ impl AuthError {
             ClientError::Network(m) => Self::Network(m),
             ClientError::Api { message, .. } => Self::Server(message),
             // Parser text can quote payload values; keep it off the screen.
-            ClientError::Decode(_) => Self::Server("unexpected response".into()),
+            ClientError::Decode(_) => Self::Unexpected,
         }
     }
 }
@@ -234,7 +224,7 @@ impl AuthSession {
         if self.client.cookies().auth.is_some() {
             Ok(())
         } else {
-            Err(AuthError::Server("VRChat didn't return a session".into()))
+            Err(AuthError::NoSession)
         }
     }
 

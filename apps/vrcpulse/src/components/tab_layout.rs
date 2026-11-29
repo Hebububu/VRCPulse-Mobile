@@ -4,7 +4,8 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 
 use crate::auth::{use_auth, AuthStatus};
-use crate::components::{Icon, IconName, Toast};
+use crate::components::{Icon, IconName};
+use crate::i18n::{notice_message, render_all};
 use crate::mock;
 use crate::Route;
 
@@ -72,7 +73,18 @@ pub fn TabLayout() -> Element {
     rsx! {
         div { class: "shell",
             main { class: "content", Outlet::<Route> {} }
-            Toast { msg: auth.notice }
+            if let Some(n) = (auth.notice)() {
+                // Same look as Toast; the notice is translated here, when it's drawn.
+                div {
+                    class: "toast",
+                    role: "status",
+                    onclick: move |_| {
+                        let mut notice = auth.notice;
+                        notice.set(None);
+                    },
+                    {render_all(&notice_message(&n))}
+                }
+            }
             nav { class: "tabbar",
                 for (tab, to, icon, label) in tabs {
                     Link {

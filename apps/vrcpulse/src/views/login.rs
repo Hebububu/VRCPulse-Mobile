@@ -1,6 +1,9 @@
 use dioxus::prelude::*;
 
-use crate::auth::{backend, use_auth, AuthStatus, LoginStep, TwoFactorKind, VerifyError};
+use crate::auth::{backend, use_auth, AuthStatus, LoginError, LoginStep, TwoFactorKind, VerifyError};
+use crate::i18n::{
+    login_error_message, notice_message, render, render_all, tr, two_factor_field_label, two_factor_prompt, two_factor_switch_label,
+};
 use crate::Route;
 
 #[derive(Clone, PartialEq)]
@@ -20,7 +23,7 @@ pub fn Login() -> Element {
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut code = use_signal(String::new);
-    let mut error = use_signal(|| None::<String>);
+    let mut error = use_signal(|| None::<LoginError>);
     let mut busy = use_signal(|| false);
 
     // Signed in (restored session or just now) → into the app.
@@ -37,7 +40,7 @@ pub fn Login() -> Element {
         }
         let user = username.read().trim().to_string();
         if user.is_empty() || password.read().is_empty() {
-            error.set(Some("Enter your VRChat username and password.".into()));
+            error.set(Some(LoginError::MissingCredentials));
             return;
         }
         // Take the password out of the form state right away.
@@ -52,7 +55,7 @@ pub fn Login() -> Element {
                     code.set(String::new());
                     step.set(Step::TwoFactor { methods, active });
                 }
-                Err(msg) => error.set(Some(msg)),
+                Err(e) => error.set(Some(LoginError::Backend(e))),
             }
             busy.set(false);
         });
@@ -66,7 +69,7 @@ pub fn Login() -> Element {
         }
         let entered = code.read().trim().to_string();
         if !active.is_valid(&entered) {
-            error.set(Some(active.invalid_message().into()));
+            error.set(Some(LoginError::InvalidCode(active)));
             return;
         }
         error.set(None);
@@ -76,11 +79,11 @@ pub fn Login() -> Element {
                 Ok((profile, persisted)) => auth.signed_in(profile, persisted),
                 // Keep the code: a retry after a failure past the code check doesn't
                 // resend it, and a mistyped code is easier to fix than to retype.
-                Err(VerifyError::Retry(msg)) => error.set(Some(msg)),
-                Err(VerifyError::Restart(msg)) => {
+                Err(VerifyError::Retry(e)) => error.set(Some(LoginError::Backend(e))),
+                Err(VerifyError::Restart(e)) => {
                     code.set(String::new());
                     step.set(Step::Credentials);
-                    error.set(Some(msg));
+                    error.set(Some(LoginError::Backend(e)));
                 }
             }
             busy.set(false);
@@ -93,7 +96,7 @@ pub fn Login() -> Element {
             return rsx! {
                 div { class: "login",
                     Brand {}
-                    p { class: "hint", role: "status", "Signing you in…" }
+                    p { class: "hint", role: "status", {tr!("login-signing-you-in")} }
                 }
             };
         }
@@ -107,20 +110,20 @@ pub fn Login() -> Element {
             match step() {
                 Step::Credentials => rsx! {
                     form { class: "fields", onsubmit: submit_credentials,
-                        if let Some(msg) = notice {
+                        if let Some(n) = notice {
                             div { class: "notice", role: "status",
-                                p { "{msg}" }
+                                p { {render_all(&notice_message(&n))} }
                                 button {
                                     class: "link-btn",
                                     r#type: "button",
                                     // A restore during a sign-in would swap the cookies under it.
                                     disabled: busy(),
                                     onclick: move |_| auth.resume(),
-                                    "Try again"
+                                    {tr!("login-try-again")}
                                 }
                             }
                         }
-                        label { class: "field", span { "Username or email" }
+                        label { class: "field", span { {tr!("login-username")} }
                             input {
                                 r#type: "text",
                                 autocomplete: "username",
@@ -131,7 +134,7 @@ pub fn Login() -> Element {
                                 oninput: move |e| username.set(e.value()),
                             }
                         }
-                        label { class: "field", span { "Password" }
+                        label { class: "field", span { {tr!("login-password")} }
                             input {
                                 r#type: "password",
                                 autocomplete: "current-password",
@@ -140,24 +143,19 @@ pub fn Login() -> Element {
                                 oninput: move |e| password.set(e.value()),
                             }
                         }
-                        if let Some(msg) = error() {
-                            p { class: "error", role: "alert", "{msg}" }
+                        if let Some(e) = error() {
+                            p { class: "error", role: "alert", {render(&login_error_message(&e))} }
                         }
                         button { class: "btn primary block", r#type: "submit", disabled: busy(),
-                            if busy() { "Signing in…" } else { "Sign in" }
+                            if busy() { {tr!("login-signing-in")} } else { {tr!("login-sign-in")} }
                         }
-                        p { class: "hint", "Your password is only used to sign in. VRCPulse keeps the session, never the password." }
+                        p { class: "hint", {tr!("login-password-hint")} }
                     }
                 },
                 Step::TwoFactor { methods, active } => rsx! {
                     form { class: "fields", onsubmit: submit_code,
-                        p { class: "lead",
-                            "{active.prompt()} "
-                            if active != TwoFactorKind::EmailOtp {
-                                strong { "{username}" }
-                            }
-                        }
-                        label { class: "field", span { "{active.field_label()}" }
+                        p { class: "lead", {render(&two_factor_prompt(active, &username.read()))} }
+                        label { class: "field", span { {render(&two_factor_field_label(active))} }
                             input {
                                 r#type: "text",
                                 inputmode: if active == TwoFactorKind::Recovery { "text" } else { "numeric" },
@@ -169,15 +167,15 @@ pub fn Login() -> Element {
                                 oninput: move |e| code.set(e.value()),
                             }
                         }
-                        if let Some(msg) = error() {
-                            p { class: "error", role: "alert", "{msg}" }
+                        if let Some(e) = error() {
+                            p { class: "error", role: "alert", {render(&login_error_message(&e))} }
                         }
                         button { class: "btn primary block", r#type: "submit", disabled: busy(),
-                            if busy() { "Verifying…" } else { "Verify" }
+                            if busy() { {tr!("login-verifying")} } else { {tr!("login-verify")} }
                         }
                         for other in methods.iter().copied().filter(|m| *m != active) {
                             button {
-                                key: "{other.switch_label()}",
+                                key: "{other:?}",
                                 class: "link-btn",
                                 r#type: "button",
                                 disabled: busy(),
@@ -189,7 +187,7 @@ pub fn Login() -> Element {
                                         step.set(Step::TwoFactor { methods: methods.clone(), active: other });
                                     }
                                 },
-                                "{other.switch_label()}"
+                                {render(&two_factor_switch_label(other))}
                             }
                         }
                         button {
@@ -201,7 +199,7 @@ pub fn Login() -> Element {
                                 code.set(String::new());
                                 step.set(Step::Credentials);
                             },
-                            "Back"
+                            {tr!("login-back")}
                         }
                     }
                 },
@@ -216,7 +214,7 @@ fn Brand() -> Element {
         div { class: "brand",
             div { class: "brand-mark", "VP" }
             h1 { "VRCPulse" }
-            p { class: "lead", "Your VRChat friends, in your pocket." }
+            p { class: "lead", {tr!("login-tagline")} }
         }
     }
 }

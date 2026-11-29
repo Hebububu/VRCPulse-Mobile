@@ -30,6 +30,7 @@ pub struct Profile {
 }
 
 /// Second-factor methods the login screen can ask for.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // EmailOtp comes only from the native backend
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TwoFactorKind {
     /// Authenticator app
@@ -41,30 +42,6 @@ pub enum TwoFactorKind {
 }
 
 impl TwoFactorKind {
-    pub fn prompt(self) -> &'static str {
-        match self {
-            Self::Totp => "Enter the code from your authenticator app for",
-            Self::EmailOtp => "Enter the code VRChat sent to the email address on the account",
-            Self::Recovery => "Enter one of your saved recovery codes for",
-        }
-    }
-
-    pub fn field_label(self) -> &'static str {
-        match self {
-            Self::Recovery => "Recovery code",
-            _ => "Verification code",
-        }
-    }
-
-    /// Label for the "use this method instead" button.
-    pub fn switch_label(self) -> &'static str {
-        match self {
-            Self::Totp => "Use your authenticator app instead",
-            Self::EmailOtp => "Use the code from your email instead",
-            Self::Recovery => "Use a recovery code instead",
-        }
-    }
-
     /// Recovery codes are 8 letters/digits (often shown as `xxxx-xxxx`); the others
     /// are 6 digits.
     pub fn is_valid(self, code: &str) -> bool {
@@ -72,14 +49,6 @@ impl TwoFactorKind {
         match self {
             Self::Recovery => compact.len() == 8 && compact.chars().all(|c| c.is_ascii_alphanumeric()),
             _ => compact.len() == 6 && compact.chars().all(|c| c.is_ascii_digit()),
-        }
-    }
-
-    pub fn invalid_message(self) -> &'static str {
-        match self {
-            Self::Totp => "Enter the 6-digit code from your authenticator app.",
-            Self::EmailOtp => "Enter the 6-digit code from the email.",
-            Self::Recovery => "Enter an 8-character recovery code.",
         }
     }
 }
@@ -93,26 +62,67 @@ pub enum LoginStep {
     NeedsTwoFactor(Vec<TwoFactorKind>),
 }
 
+/// Why a sign-in or friends call failed, as the UI tells the user. Owned by the app,
+/// not `vrc-engine`, so it builds for the web preview too; `native.rs` maps the
+/// engine's errors onto it. State holds this, never text: views translate it with
+/// `i18n::app_error_message` when they render, so a language switch re-translates it.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // most variants are native only
+#[derive(Clone, PartialEq, Debug)]
+pub enum AppError {
+    /// VRChat's own message; empty means use ours.
+    InvalidCredentials(String),
+    CodeRejected,
+    UnsupportedTwoFactor,
+    SessionExpired,
+    StoreLocked,
+    StoreFailed,
+    Network,
+    RateLimited,
+    /// VRChat's own message (English), shown after a translated prefix.
+    Server(String),
+    Unexpected,
+    NoSession,
+    /// The VRChat client couldn't start (detail is logged, not shown).
+    ClientStart,
+    /// The engine task failed.
+    Internal,
+}
+
 /// Why a second-factor submission failed.
 #[derive(Clone, PartialEq, Debug)]
 pub enum VerifyError {
     /// Stay on the code step (wrong code, network, ...).
-    Retry(String),
+    Retry(AppError),
     /// The pending challenge expired: go back to the password step.
-    Restart(String),
+    Restart(AppError),
 }
 
-const NOT_SAVED: &str = "Signed in, but this device couldn't save the session. You'll need to sign in again next time.";
-/// Shown while the platform has no persistent secure store yet (Android/iOS until T16).
-const MEMORY_ONLY: &str = "Signed in until the app closes. You'll need to sign in again next time.";
+/// What the login screen's error line shows: a form check or a backend failure.
+#[derive(Clone, PartialEq, Debug)]
+pub enum LoginError {
+    MissingCredentials,
+    InvalidCode(TwoFactorKind),
+    Backend(AppError),
+}
 
-const SESSION_EXPIRED: &str = "Your session expired. Sign in again.";
+/// App-wide and login-screen messages about the session.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Notice {
+    /// Signed in, but the device couldn't save the session.
+    NotSaved,
+    /// No persistent secure store on this platform yet (Android/iOS until T16).
+    MemoryOnly,
+    SessionExpired,
+    /// Restoring the saved session failed (offline, locked storage).
+    RestoreFailed(AppError),
+    SignOutFailed(AppError),
+}
 
-fn session_notice(persisted: bool) -> Option<String> {
+fn session_notice(persisted: bool) -> Option<Notice> {
     if !persisted {
-        Some(NOT_SAVED.to_string())
+        Some(Notice::NotSaved)
     } else if !backend::session_persists() {
-        Some(MEMORY_ONLY.to_string())
+        Some(Notice::MemoryOnly)
     } else {
         None
     }
@@ -124,7 +134,7 @@ pub enum AuthStatus {
     Checking,
     /// Show the login screen. `notice` explains a failed restore (offline, locked
     /// storage) so the user can retry instead of retyping their password.
-    SignedOut { notice: Option<String> },
+    SignedOut { notice: Option<Notice> },
     SignedIn(Profile),
 }
 
@@ -145,7 +155,7 @@ pub struct Auth {
     /// True while a sign-out is running; screens disable their Sign out rows.
     pub signing_out: Signal<bool>,
     /// App-wide message (failed sign-out, session not saved), shown by the tab shell.
-    pub notice: Signal<Option<String>>,
+    pub notice: Signal<Option<Notice>>,
     me: Signal<MeState>,
 }
 
@@ -158,7 +168,7 @@ impl Auth {
             match backend::resume().await {
                 Ok(Some(profile)) => self.signed_in(profile, true),
                 Ok(None) => status.set(AuthStatus::SignedOut { notice: None }),
-                Err(msg) => status.set(AuthStatus::SignedOut { notice: Some(msg) }),
+                Err(e) => status.set(AuthStatus::SignedOut { notice: Some(Notice::RestoreFailed(e)) }),
             }
         });
     }
@@ -188,11 +198,11 @@ impl Auth {
     /// The server rejected the session (401) outside the login flow: forget it on
     /// this device and return to Login with an explanation.
     pub fn session_expired(self) {
-        self.sign_out_with(Some(SESSION_EXPIRED.to_string()));
+        self.sign_out_with(Some(Notice::SessionExpired));
     }
 
     /// Signs out; `login_notice` is shown on the login screen afterwards.
-    fn sign_out_with(self, login_notice: Option<String>) {
+    fn sign_out_with(self, login_notice: Option<Notice>) {
         let (mut status, mut me, mut notice, mut signing_out) = (self.status, self.me, self.notice, self.signing_out);
         if signing_out() {
             return;
@@ -205,7 +215,7 @@ impl Auth {
                     me.set(MeState::default());
                     status.set(AuthStatus::SignedOut { notice: login_notice });
                 }
-                Err(msg) => notice.set(Some(format!("Sign-out didn't finish: {msg}"))),
+                Err(e) => notice.set(Some(Notice::SignOutFailed(e))),
             }
             signing_out.set(false);
         });

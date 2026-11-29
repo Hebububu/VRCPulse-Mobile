@@ -40,3 +40,54 @@ sign-out-busy = 로그아웃 중…
 sign-out-title = 로그아웃할까요?
 sign-out-message-two-factor = 다시 로그인하려면 비밀번호와 2단계 인증 코드가 필요합니다. 로그인할 때까지 알림이 오지 않습니다.
 sign-out-message = 다시 로그인하려면 비밀번호가 필요합니다. 로그인할 때까지 알림이 오지 않습니다.
+
+## errors
+error-invalid-credentials = 사용자 이름 또는 비밀번호가 올바르지 않습니다.
+error-code-rejected = 코드가 맞지 않습니다. 확인 후 다시 시도하세요.
+error-unsupported-two-factor = 이 계정은 VRCPulse가 아직 지원하지 않는 로그인 방식만 사용합니다. VRChat에서 인증 앱이나 이메일 코드를 켜세요.
+error-session-expired = 로그인 시간이 초과되었습니다. 비밀번호를 다시 입력하세요.
+error-store-locked = 보안 저장소가 잠겨 있습니다. 기기 잠금을 해제한 뒤 다시 시도하세요.
+error-store-failed = 이 기기의 보안 저장소가 작동하지 않습니다.
+error-network = VRChat에 연결할 수 없습니다. 연결 상태를 확인하고 다시 시도하세요.
+error-rate-limited = VRChat이 요청을 제한하고 있습니다. 잠시 후 다시 시도하세요.
+error-server = VRChat 오류: { $message }
+error-server-text = { $text }
+error-unexpected = VRChat의 응답을 읽을 수 없습니다. 다시 시도하세요.
+error-no-session = VRChat이 세션을 시작하지 않았습니다. 다시 로그인해 보세요.
+error-client-start = VRChat 클라이언트를 시작할 수 없습니다.
+error-internal = 문제가 발생했습니다. 다시 시도하세요.
+
+## notices
+notice-not-saved = 로그인했지만 이 기기에 세션을 저장하지 못했습니다. 다음에 다시 로그인해야 합니다.
+notice-memory-only = 앱을 닫을 때까지 로그인 상태가 유지됩니다. 다음에 다시 로그인해야 합니다.
+notice-session-expired = 세션이 만료되었습니다. 다시 로그인하세요.
+notice-sign-out-failed = 로그아웃을 완료하지 못했습니다:
+
+## login
+login-tagline = 내 손안의 VRChat 친구들.
+login-signing-you-in = 로그인 중…
+login-try-again = 다시 시도
+login-username = 사용자 이름 또는 이메일
+login-password = 비밀번호
+login-signing-in = 로그인 중…
+login-sign-in = 로그인
+login-password-hint = 비밀번호는 로그인에만 쓰입니다. VRCPulse는 세션만 보관하고 비밀번호는 보관하지 않습니다.
+login-missing-credentials = VRChat 사용자 이름과 비밀번호를 입력하세요.
+login-verifying = 확인 중…
+login-verify = 확인
+login-back = 뒤로
+two-factor-prompt-totp = { $name } 계정의 인증 앱 코드를 입력하세요
+two-factor-prompt-email = VRChat이 계정 이메일로 보낸 코드를 입력하세요
+two-factor-prompt-recovery = { $name } 계정의 저장해 둔 복구 코드 중 하나를 입력하세요
+two-factor-field-code = 인증 코드
+two-factor-field-recovery = 복구 코드
+two-factor-switch-totp = 인증 앱 사용하기
+two-factor-switch-email = 이메일 코드 사용하기
+two-factor-switch-recovery = 복구 코드 사용하기
+two-factor-invalid-totp = 인증 앱의 6자리 코드를 입력하세요.
+two-factor-invalid-email = 이메일로 받은 6자리 코드를 입력하세요.
+two-factor-invalid-recovery = 8자리 복구 코드를 입력하세요.
+
+## friends
+friends-load-failed = 친구 목록을 불러오지 못했습니다.
+friends-retry = 다시 시도

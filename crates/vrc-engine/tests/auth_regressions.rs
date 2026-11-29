@@ -278,3 +278,31 @@ async fn an_accepted_code_without_a_session_restarts_instead_of_looping() {
     s.login("ari", Password::new("pw")).await.unwrap();
     assert_eq!(s.verify_two_factor(&TwoFactorMethod::Totp, "123456").await.unwrap_err(), AuthError::SessionExpired);
 }
+
+// ---- error kinds the app translates ----
+
+#[tokio::test]
+async fn an_unreadable_reply_is_unexpected_not_a_server_message() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/1/auth/user"))
+        .respond_with(ResponseTemplate::new(200).insert_header("set-cookie", "auth=authcookie_1").set_body_string("{ not json"))
+        .mount(&server)
+        .await;
+
+    let err = session(&server, Arc::new(MemoryStore::default())).login("ari", Password::new("pw")).await.unwrap_err();
+    assert_eq!(err, AuthError::Unexpected);
+}
+
+#[tokio::test]
+async fn a_sign_in_without_a_session_cookie_is_no_session() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/1/auth/user"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(user_body()))
+        .mount(&server)
+        .await;
+
+    let err = session(&server, Arc::new(MemoryStore::default())).login("ari", Password::new("pw")).await.unwrap_err();
+    assert_eq!(err, AuthError::NoSession);
+}

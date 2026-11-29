@@ -16,6 +16,7 @@ use dioxus_i18n::fluent::{FluentArgs, FluentValue};
 use dioxus_i18n::prelude::{i18n, use_init_i18n, I18nConfig};
 use dioxus_i18n::unic_langid::{langid, LanguageIdentifier};
 
+use crate::auth::{AppError, LoginError, Notice, TwoFactorKind};
 use crate::theme::ThemePref;
 
 const STORAGE_KEY: &str = "vrcpulse.locale";
@@ -164,7 +165,6 @@ impl Msg {
         Msg { key, args: Vec::new() }
     }
 
-    #[allow(dead_code)] // first used by the error mappers (Next Step 6)
     pub fn arg(mut self, name: &'static str, value: impl Into<FluentValue<'static>>) -> Self {
         self.args.push((name, value.into()));
         self
@@ -194,8 +194,84 @@ pub fn theme_label(pref: ThemePref) -> Msg {
     })
 }
 
+pub fn app_error_message(e: &AppError) -> Msg {
+    match e {
+        AppError::InvalidCredentials(m) if !m.is_empty() => Msg::new("error-server-text").arg("text", m.clone()),
+        AppError::InvalidCredentials(_) => Msg::new("error-invalid-credentials"),
+        AppError::CodeRejected => Msg::new("error-code-rejected"),
+        AppError::UnsupportedTwoFactor => Msg::new("error-unsupported-two-factor"),
+        AppError::SessionExpired => Msg::new("error-session-expired"),
+        AppError::StoreLocked => Msg::new("error-store-locked"),
+        AppError::StoreFailed => Msg::new("error-store-failed"),
+        AppError::Network => Msg::new("error-network"),
+        AppError::RateLimited => Msg::new("error-rate-limited"),
+        AppError::Server(m) => Msg::new("error-server").arg("message", m.clone()),
+        AppError::Unexpected => Msg::new("error-unexpected"),
+        AppError::NoSession => Msg::new("error-no-session"),
+        AppError::ClientStart => Msg::new("error-client-start"),
+        AppError::Internal => Msg::new("error-internal"),
+    }
+}
+
+/// A notice is one message, or a lead-in followed by the error that caused it.
+pub fn notice_message(n: &Notice) -> Vec<Msg> {
+    match n {
+        Notice::NotSaved => vec![Msg::new("notice-not-saved")],
+        Notice::MemoryOnly => vec![Msg::new("notice-memory-only")],
+        Notice::SessionExpired => vec![Msg::new("notice-session-expired")],
+        Notice::RestoreFailed(e) => vec![app_error_message(e)],
+        Notice::SignOutFailed(e) => vec![Msg::new("notice-sign-out-failed"), app_error_message(e)],
+    }
+}
+
+/// Renders several messages as one line, separated by spaces.
+pub fn render_all(msgs: &[Msg]) -> String {
+    msgs.iter().map(render).collect::<Vec<_>>().join(" ")
+}
+
+pub fn login_error_message(e: &LoginError) -> Msg {
+    match e {
+        LoginError::MissingCredentials => Msg::new("login-missing-credentials"),
+        LoginError::InvalidCode(kind) => two_factor_invalid_message(*kind),
+        LoginError::Backend(e) => app_error_message(e),
+    }
+}
+
+/// `name` is the account the code is for; the email prompt doesn't show it.
+pub fn two_factor_prompt(kind: TwoFactorKind, name: &str) -> Msg {
+    match kind {
+        TwoFactorKind::Totp => Msg::new("two-factor-prompt-totp").arg("name", name.to_string()),
+        TwoFactorKind::EmailOtp => Msg::new("two-factor-prompt-email"),
+        TwoFactorKind::Recovery => Msg::new("two-factor-prompt-recovery").arg("name", name.to_string()),
+    }
+}
+
+pub fn two_factor_field_label(kind: TwoFactorKind) -> Msg {
+    Msg::new(match kind {
+        TwoFactorKind::Recovery => "two-factor-field-recovery",
+        TwoFactorKind::Totp | TwoFactorKind::EmailOtp => "two-factor-field-code",
+    })
+}
+
+/// Label for the "use this method instead" button.
+pub fn two_factor_switch_label(kind: TwoFactorKind) -> Msg {
+    Msg::new(match kind {
+        TwoFactorKind::Totp => "two-factor-switch-totp",
+        TwoFactorKind::EmailOtp => "two-factor-switch-email",
+        TwoFactorKind::Recovery => "two-factor-switch-recovery",
+    })
+}
+
+pub fn two_factor_invalid_message(kind: TwoFactorKind) -> Msg {
+    Msg::new(match kind {
+        TwoFactorKind::Totp => "two-factor-invalid-totp",
+        TwoFactorKind::EmailOtp => "two-factor-invalid-email",
+        TwoFactorKind::Recovery => "two-factor-invalid-recovery",
+    })
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use fluent_bundle::{FluentBundle, FluentResource};
     use fluent_syntax::ast;
@@ -381,6 +457,95 @@ mod tests {
         let text = bundle.format_pattern(message.value().unwrap(), msg.fluent_args().as_ref(), &mut errors).into_owned();
         assert!(errors.is_empty(), "{}: {errors:?}", msg.key);
         text
+    }
+
+    // Test 6: every mapped value has text in every language.
+    #[test]
+    fn every_mapped_value_resolves_in_every_language() {
+        let errors = all_app_errors();
+        let kinds = [TwoFactorKind::Totp, TwoFactorKind::EmailOtp, TwoFactorKind::Recovery];
+        let mut msgs: Vec<Msg> = errors.iter().map(app_error_message).collect();
+        for e in &errors {
+            msgs.extend(notice_message(&Notice::RestoreFailed(e.clone())));
+            msgs.extend(notice_message(&Notice::SignOutFailed(e.clone())));
+        }
+        for n in [Notice::NotSaved, Notice::MemoryOnly, Notice::SessionExpired] {
+            msgs.extend(notice_message(&n));
+        }
+        msgs.push(login_error_message(&LoginError::MissingCredentials));
+        for k in kinds {
+            msgs.extend([
+                two_factor_prompt(k, "Ari"),
+                two_factor_field_label(k),
+                two_factor_switch_label(k),
+                two_factor_invalid_message(k),
+                login_error_message(&LoginError::InvalidCode(k)),
+            ]);
+        }
+        for locale in AppLocale::ALL {
+            for msg in &msgs {
+                assert!(!resolve(locale, msg).trim().is_empty(), "{locale:?}: {} is empty", msg.key);
+            }
+        }
+    }
+
+    pub(crate) fn all_app_errors() -> Vec<AppError> {
+        vec![
+            AppError::InvalidCredentials(String::new()),
+            AppError::InvalidCredentials("Invalid Username/Email or Password".into()),
+            AppError::CodeRejected,
+            AppError::UnsupportedTwoFactor,
+            AppError::SessionExpired,
+            AppError::StoreLocked,
+            AppError::StoreFailed,
+            AppError::Network,
+            AppError::RateLimited,
+            AppError::Server("Forbidden".into()),
+            AppError::Unexpected,
+            AppError::NoSession,
+            AppError::ClientStart,
+            AppError::Internal,
+        ]
+    }
+
+    // Test 7: English stays word for word what AuthError::user_message() said before
+    // the move to en.ftl. Intentional changes: Unexpected and NoSession used to read
+    // "VRChat returned an error: unexpected response" / "...: VRChat didn't return a
+    // session"; ClientStart dropped the engine's detail (now logged).
+    #[test]
+    fn english_error_text_is_unchanged() {
+        let rows = [
+            (AppError::InvalidCredentials(String::new()), "Wrong username or password."),
+            (AppError::InvalidCredentials("Invalid Username/Email or Password".into()), "Invalid Username/Email or Password"),
+            (AppError::CodeRejected, "That code didn't work. Check it and try again."),
+            (
+                AppError::UnsupportedTwoFactor,
+                "Your account only offers a sign-in method VRCPulse doesn't support yet. Turn on an authenticator app or email codes in VRChat.",
+            ),
+            (AppError::SessionExpired, "Your sign-in timed out. Enter your password again."),
+            (AppError::StoreLocked, "Secure storage is locked. Unlock your device and try again."),
+            (AppError::StoreFailed, "Secure storage on this device isn't working."),
+            (AppError::Network, "Can't reach VRChat. Check your connection and try again."),
+            (AppError::RateLimited, "VRChat is limiting requests. Wait a minute and try again."),
+            (AppError::Server("Forbidden".into()), "VRChat returned an error: Forbidden"),
+            (AppError::Unexpected, "VRChat sent a reply VRCPulse couldn't read. Try again."),
+            (AppError::NoSession, "VRChat didn't start a session. Try signing in again."),
+            (AppError::ClientStart, "Couldn't start the VRChat client."),
+            (AppError::Internal, "Something went wrong. Try again."),
+        ];
+        for (e, want) in rows {
+            assert_eq!(resolve(AppLocale::En, &app_error_message(&e)), want, "{e:?}");
+        }
+        let notices = [
+            (Notice::NotSaved, "Signed in, but this device couldn't save the session. You'll need to sign in again next time."),
+            (Notice::MemoryOnly, "Signed in until the app closes. You'll need to sign in again next time."),
+            (Notice::SessionExpired, "Your session expired. Sign in again."),
+            (Notice::SignOutFailed(AppError::Network), "Sign-out didn't finish: Can't reach VRChat. Check your connection and try again."),
+        ];
+        for (n, want) in notices {
+            let text: Vec<_> = notice_message(&n).iter().map(|m| resolve(AppLocale::En, m)).collect();
+            assert_eq!(text.join(" "), want, "{n:?}");
+        }
     }
 
     #[test]
