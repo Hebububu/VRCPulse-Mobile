@@ -16,6 +16,10 @@ target_sdk = 35
 # which requires compileSdk 35 (dx defaults to 34).
 compile_sdk = 35
 
+[android.application]
+# WebView derives prefers-color-scheme from the native app theme.
+theme = "@style/Theme.AppCompat.DayNight.NoActionBar"
+
 [web.app]
 
 # HTML title tag content
