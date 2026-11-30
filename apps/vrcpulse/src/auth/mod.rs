@@ -110,7 +110,7 @@ pub enum LoginError {
 pub enum Notice {
     /// Signed in, but the device couldn't save the session.
     NotSaved,
-    /// No persistent secure store on this platform yet (Android/iOS until T16).
+    /// No persistent secure store on this platform yet (iOS until its Keychain shim).
     MemoryOnly,
     SessionExpired,
     /// Restoring the saved session failed (offline, locked storage).

@@ -20,10 +20,16 @@ dioxus-i18n = "0.6"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 vrc-engine = { workspace = true }
 
-# OS credential store for the session cookies on desktop dev builds. Android Keystore
-# and iOS Keychain shims are task T16.
+# OS credential store for the session cookies on desktop dev builds. The iOS Keychain
+# shim is still to come.
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
+
+# Android Keystore over JNI (src/auth/secure_store/android_keystore.rs). Same versions
+# the dioxus/tao/wry stack already pulls in, so no extra copies get built.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+ndk-context = "0.1.1"
 
 [features]
 default = ["desktop"]

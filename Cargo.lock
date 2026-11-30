@@ -5882,7 +5882,9 @@ dependencies = [
  "dioxus-i18n",
  "fluent-bundle",
  "fluent-syntax",
+ "jni 0.21.1",
  "keyring",
+ "ndk-context",
  "vrc-engine",
  "vrc-protocol",
 ]
