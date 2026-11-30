@@ -20,6 +20,10 @@ dioxus-i18n = "0.6"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 vrc-engine = { workspace = true }
 
+# The browser clock for `i18n::now()` in the web preview (std's clock panics on wasm32).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+
 # OS credential store for the session cookies on desktop dev builds. The iOS Keychain
 # shim is still to come.
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]

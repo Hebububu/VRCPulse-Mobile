@@ -1,10 +1,11 @@
 use dioxus::prelude::*;
 
 use crate::auth::{use_auth, AppError};
-use crate::i18n::{app_error_message, render, tr};
-use crate::components::{Icon, IconName, LiveFriendRow, Section};
-use crate::friends_state::use_friends;
-use crate::live_friends::{LiveFriend, LivePlace};
+use crate::components::{Icon, IconName, PersonRow, Section};
+use crate::i18n::{app_error_message, place_title, render, tr};
+use crate::live_friends::group_people;
+use crate::people_state::use_people;
+use crate::worlds_state::use_worlds;
 use crate::Route;
 
 /// Friends list: online friends grouped by shared instance, then the rest. Live data
@@ -12,106 +13,90 @@ use crate::Route;
 #[component]
 pub fn Friends() -> Element {
     let auth = use_auth();
-    let store = use_friends();
+    let store = use_people();
+    let worlds = use_worlds();
     let mut query = use_signal(String::new);
 
     use_hook(move || store.ensure_loaded(auth));
 
     let loading = (store.loading)();
-    let error = (store.error)();
-    let truncated = (store.truncated)();
-    let Some(list) = (store.list)() else {
+    let state = store.state.read();
+    let error = state.error.clone();
+    let Some(order) = state.online.as_ref() else {
         return rsx! {
             FriendsHeader { online_count: None, loading }
             if let Some(msg) = error {
                 ErrorLine { msg }
             } else {
-                div { class: "loading-block", role: "status", "aria-label": "Loading friends",
+                div { class: "loading-block", role: "status", "aria-label": tr!("friends-loading"),
                     span { class: "spinner lg" }
                 }
             }
         };
     };
 
-    let q = query.read().trim().to_lowercase();
-    let online_count = list.iter().filter(|f| !matches!(f.place, LivePlace::Offline { .. })).count();
-    let shown: Vec<LiveFriend> =
-        list.iter().filter(|f| q.is_empty() || f.display_name.to_lowercase().contains(&q)).cloned().collect();
-
-    // Group friends in visible instances by instance key, keeping first-seen order.
-    let mut instances: Vec<(String, String, Vec<LiveFriend>)> = Vec::new();
-    let mut elsewhere = Vec::new();
-    let mut website = Vec::new();
-    let mut offline = Vec::new();
-    for f in shown.iter().cloned() {
-        match &f.place {
-            LivePlace::Instance { key, .. } => match instances.iter_mut().find(|(k, _, _)| k == key) {
-                Some((_, _, group)) => group.push(f),
-                None => instances.push((key.clone(), f.place.label(), vec![f])),
-            },
-            LivePlace::Private | LivePlace::Traveling => elsewhere.push(f),
-            LivePlace::Website => website.push(f),
-            LivePlace::Offline { .. } => offline.push(f),
-        }
-    }
+    let total = order.len();
+    let g = group_people(&state.people, order, &query.read());
+    let truncated = state.truncated;
+    drop(state);
 
     rsx! {
-        FriendsHeader { online_count: Some(online_count), loading }
+        FriendsHeader { online_count: Some(g.online_count), loading }
         if let Some(msg) = error {
             ErrorLine { msg }
         }
         if truncated {
-            p { class: "notice", "Showing the first {list.len()} online friends." }
+            p { class: "notice", {tr!("friends-truncated", n: total)} }
         }
-        if !list.is_empty() {
+        if total > 0 {
             label { class: "search",
                 Icon { name: IconName::MagnifyingGlass, size: 18 }
                 input {
                     r#type: "search",
-                    placeholder: "Search friends",
-                    "aria-label": "Search friends",
+                    placeholder: tr!("friends-search"),
+                    "aria-label": tr!("friends-search"),
                     value: "{query}",
                     oninput: move |e| query.set(e.value()),
                 }
             }
         }
 
-        for (key, title, group) in instances {
+        for group in g.instances {
             Section {
-                key: "{key}",
-                title,
-                note: if group.len() > 1 { format!("{} together", group.len()) } else { String::new() },
-                for f in group {
-                    LiveFriendRow { key: "{f.id}", friend: f }
+                key: "{group.key}",
+                title: place_title(&group.place, group.place.world_id().and_then(|w| worlds.get(w)).as_ref()),
+                note: if group.members.len() > 1 { tr!("friends-together", n: group.members.len()) } else { String::new() },
+                for p in group.members {
+                    PersonRow { key: "{p.id}", person: p }
                 }
             }
         }
-        if !elsewhere.is_empty() {
-            Section { title: "Private or traveling",
-                for f in elsewhere {
-                    LiveFriendRow { key: "{f.id}", friend: f }
+        if !g.elsewhere.is_empty() {
+            Section { title: tr!("friends-section-elsewhere"),
+                for p in g.elsewhere {
+                    PersonRow { key: "{p.id}", person: p }
                 }
             }
         }
-        if !website.is_empty() {
-            Section { title: "On website",
-                for f in website {
-                    LiveFriendRow { key: "{f.id}", friend: f }
+        if !g.website.is_empty() {
+            Section { title: tr!("friends-section-website"),
+                for p in g.website {
+                    PersonRow { key: "{p.id}", person: p }
                 }
             }
         }
         // Only the demo has offline rows: the live fetch asks for online friends.
-        if !offline.is_empty() {
-            Section { title: "Offline",
-                for f in offline {
-                    LiveFriendRow { key: "{f.id}", friend: f }
+        if !g.offline.is_empty() {
+            Section { title: tr!("friends-section-offline"),
+                for p in g.offline {
+                    PersonRow { key: "{p.id}", person: p }
                 }
             }
         }
-        if list.is_empty() {
-            p { class: "empty", "No friends online right now." }
-        } else if shown.is_empty() {
-            p { class: "empty", "No friends match “{query}”." }
+        if total == 0 {
+            p { class: "empty", {tr!("friends-empty")} }
+        } else if g.shown == 0 {
+            p { class: "empty", {tr!("friends-no-match", query: query.read().clone())} }
         }
     }
 }
@@ -119,26 +104,26 @@ pub fn Friends() -> Element {
 #[component]
 fn FriendsHeader(online_count: Option<usize>, loading: bool) -> Element {
     let auth = use_auth();
-    let store = use_friends();
+    let store = use_people();
     rsx! {
         header { class: "page-header",
-            h1 { "Friends" }
+            h1 { {tr!("friends-title")} }
             div { class: "header-tools",
                 if let Some(n) = online_count {
-                    span { class: "page-note", "{n} online" }
+                    span { class: "page-note", {tr!("friends-online-count", n: n)} }
                 }
                 button {
                     class: "icon-btn",
-                    "aria-label": "Refresh friends",
+                    "aria-label": tr!("friends-refresh"),
                     disabled: loading,
-                    onclick: move |_| store.refresh(auth),
+                    onclick: move |_| store.refresh(auth, true),
                     if loading {
-                        span { class: "spinner", role: "status", "aria-label": "Refreshing" }
+                        span { class: "spinner", role: "status", "aria-label": tr!("friends-refreshing") }
                     } else {
                         Icon { name: IconName::ArrowClockwise, size: 20 }
                     }
                 }
-                Link { class: "icon-btn", to: Route::Search {}, "aria-label": "Search VRChat",
+                Link { class: "icon-btn", to: Route::Search {}, "aria-label": tr!("friends-search-vrchat"),
                     Icon { name: IconName::MagnifyingGlass, size: 20 }
                 }
             }
@@ -149,7 +134,7 @@ fn FriendsHeader(online_count: Option<usize>, loading: bool) -> Element {
 #[component]
 fn ErrorLine(msg: AppError) -> Element {
     let auth = use_auth();
-    let store = use_friends();
+    let store = use_people();
     let loading = (store.loading)();
     rsx! {
         div { class: "notice inline-error", role: "alert",
@@ -157,7 +142,7 @@ fn ErrorLine(msg: AppError) -> Element {
             button {
                 class: "btn small",
                 disabled: loading,
-                onclick: move |_| store.refresh(auth),
+                onclick: move |_| store.refresh(auth, true),
                 {tr!("friends-retry")}
             }
         }

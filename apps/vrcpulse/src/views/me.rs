@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::components::{Avatar, ChoiceRow, NavRow, Section, SignOutRow};
+use crate::components::{RemoteImage, ChoiceRow, NavRow, Section, SignOutRow};
 use crate::me_state::use_me;
 use crate::mock::{self, Membership, Status};
 use crate::Route;
@@ -23,7 +23,7 @@ pub fn Me() -> Element {
         header { class: "page-header", h1 { "Me" } }
 
         div { class: "profile-head compact",
-            Avatar { initials: "ME".to_string(), status: state.status, large: true }
+            RemoteImage { initials: "ME".to_string(), status: state.status, large: true }
             p { class: "profile-name", "{state.name}" }
             p { class: "profile-meta",
                 "{state.status.label()}"

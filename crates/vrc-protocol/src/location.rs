@@ -28,21 +28,6 @@ pub enum Access {
     Group,
 }
 
-impl Access {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Public => "Public",
-            Self::FriendsPlus => "Friends+",
-            Self::Friends => "Friends",
-            Self::InvitePlus => "Invite+",
-            Self::Invite => "Invite",
-            Self::GroupPublic => "Group Public",
-            Self::GroupPlus => "Group+",
-            Self::Group => "Group",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instance {
     /// The full location string; equal for everyone in the same instance.

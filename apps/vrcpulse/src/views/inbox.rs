@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::components::{Avatar, EmptyState, InviteSheet, TabStrip, Thumb, Toast};
+use crate::components::{RemoteImage, EmptyState, InviteSheet, TabStrip, Thumb, Toast};
 use crate::mock::{self, NotifKind, Notification, Status};
 use crate::Route;
 
@@ -62,7 +62,7 @@ pub fn Inbox() -> Element {
                         if n.kind.is_group() {
                             Thumb { label: n.from.chars().take(2).collect::<String>().to_uppercase() }
                         } else {
-                            Avatar {
+                            RemoteImage {
                                 initials: n.from.chars().take(2).collect::<String>().to_uppercase(),
                                 status: mock::user(n.from_id).map(|u| u.status).unwrap_or(Status::Offline),
                             }

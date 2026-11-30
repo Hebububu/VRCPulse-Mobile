@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::location::Location;
 use crate::request::Request;
-use crate::user::UserStatus;
+use crate::user::{null_as_default, UserStatus};
 
 /// Largest page VRChat serves for this endpoint.
 pub const MAX_PAGE: u32 = 100;
@@ -25,23 +25,43 @@ pub fn friends_page(offline: bool, n: u32, offset: u32) -> Request {
 #[serde(rename_all = "camelCase")]
 pub struct Friend {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub display_name: String,
     #[serde(default)]
     pub status: UserStatus,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub status_description: String,
     /// Raw location string; see [`Friend::location`].
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub location: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub bio: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub bio_links: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub pronouns: String,
+    /// Trust and other system tags; see [`crate::user::trust_rank`].
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub tags: Vec<String>,
+    /// Raw ISO-8601; see [`crate::timestamp::parse_timestamp`].
+    #[serde(default, rename = "last_login", deserialize_with = "null_as_default")]
+    pub last_login: String,
+    #[serde(default, rename = "last_activity", deserialize_with = "null_as_default")]
+    pub last_activity: String,
     /// `standalonewindows`, `android`, `ios`, or empty.
-    #[serde(default, rename = "last_platform")]
+    #[serde(default, rename = "last_platform", deserialize_with = "null_as_default")]
     pub last_platform: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub current_avatar_thumbnail_image_url: String,
-    #[serde(default)]
+    /// The picture VRChat itself shows for the user (VRC+ icon, profile picture or
+    /// avatar thumbnail, already chosen by VRChat). Preferred over the fields below.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub icon_url: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub profile_pic_override_thumbnail: String,
+    #[serde(default, deserialize_with = "null_as_default")]
     pub user_icon: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub profile_pic_override: String,
 }
 
@@ -50,9 +70,16 @@ impl Friend {
         Location::parse(&self.location)
     }
 
-    /// Best small picture: custom icon, then profile picture override, then avatar.
+    /// Best small picture: VRChat's own `iconUrl`, then the profile picture thumbnail,
+    /// custom icon, profile picture override, and finally the avatar thumbnail.
     pub fn thumb_url(&self) -> Option<&str> {
-        [&self.user_icon, &self.profile_pic_override, &self.current_avatar_thumbnail_image_url]
+        [
+            &self.icon_url,
+            &self.profile_pic_override_thumbnail,
+            &self.user_icon,
+            &self.profile_pic_override,
+            &self.current_avatar_thumbnail_image_url,
+        ]
             .into_iter()
             .map(String::as_str)
             .find(|s| !s.is_empty())
@@ -96,20 +123,27 @@ mod tests {
                 "last_platform": "standalonewindows",
                 "userIcon": "",
                 "profilePicOverride": "https://p/1.png",
+                "iconUrl": "https://api.vrchat.cloud/api/1/image/file_ab12/3/256",
                 "currentAvatarThumbnailImageUrl": "https://a/1.png",
-                "tags": ["system_trust_veteran"]
+                "tags": ["system_trust_veteran"],
+                "bio": "hi", "bioLinks": null, "pronouns": null,
+                "last_login": "2026-11-29T21:48:03.120Z", "last_activity": ""
             },
             { "id": "usr_2", "displayName": "Bob", "status": "active", "location": "offline", "last_platform": "android" },
             { "id": "usr_3", "location": "private" },
+            { "id": "usr_4", "displayName": null, "statusDescription": null, "location": null },
             { "displayName": "no id" },
             "garbage"
         ]);
         let page = parse_friends_page(&body).unwrap();
-        assert_eq!(page.len(), 3);
+        assert_eq!(page.len(), 4, "null fields default instead of dropping the friend");
 
         let alice = &page[0];
         assert_eq!(alice.status, UserStatus::JoinMe);
-        assert_eq!(alice.thumb_url(), Some("https://p/1.png"));
+        assert_eq!(alice.thumb_url(), Some("https://api.vrchat.cloud/api/1/image/file_ab12/3/256"), "iconUrl wins");
+        assert_eq!((alice.bio.as_str(), alice.pronouns.as_str()), ("hi", ""));
+        assert_eq!(alice.tags, vec!["system_trust_veteran".to_string()]);
+        assert_eq!(alice.last_login, "2026-11-29T21:48:03.120Z");
         match alice.location() {
             Location::Instance(i) => {
                 assert_eq!(i.access, Access::FriendsPlus);
@@ -121,6 +155,7 @@ mod tests {
         assert_eq!(page[1].last_platform, "android");
         assert_eq!(page[2].location(), Location::Private);
         assert_eq!(page[2].thumb_url(), None);
+        assert_eq!(page[1].thumb_url(), None);
     }
 
     #[test]

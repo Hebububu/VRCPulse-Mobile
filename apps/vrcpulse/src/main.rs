@@ -2,13 +2,14 @@ use dioxus::prelude::*;
 
 mod auth;
 mod components;
-mod friends_state;
 mod i18n;
 mod live_friends;
 mod me_state;
 mod mock;
+mod people_state;
 mod theme;
 mod views;
+mod worlds_state;
 
 use components::TabLayout;
 use views::{
@@ -94,7 +95,9 @@ fn App() -> Element {
     i18n::use_i18n_provider();
     me_state::use_me_provider();
     auth::use_auth_provider();
-    friends_state::use_friends_provider();
+    components::use_image_provider();
+    let worlds = worlds_state::use_worlds_provider();
+    people_state::use_people_provider(worlds);
 
     rsx! {
         document::Link { rel: "icon", href: FAVICON }

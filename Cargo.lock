@@ -5872,6 +5872,7 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
+ "time",
 ]
 
 [[package]]
@@ -5883,6 +5884,7 @@ dependencies = [
  "fluent-bundle",
  "fluent-syntax",
  "jni 0.21.1",
+ "js-sys",
  "keyring",
  "ndk-context",
  "vrc-engine",

@@ -5,7 +5,7 @@ use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, SET_COOKIE}
 use reqwest::StatusCode;
 use serde_json::Value;
 use vrc_protocol::auth::{self, LoginReply, TwoFactorMethod};
-use vrc_protocol::{error::error_message, friends, CurrentUser, Friend, Method, Request};
+use vrc_protocol::{error::error_message, friends, user, world, CurrentUser, Friend, Method, Request, User, World};
 
 use crate::cookies::SessionCookies;
 use crate::error::ClientError;
@@ -132,6 +132,20 @@ impl VrcClient {
     pub async fn friends_page(&self, offline: bool, n: u32, offset: u32) -> Result<Vec<Friend>, ClientError> {
         let body = self.send(&friends::friends_page(offline, n, offset)).await?;
         friends::parse_friends_page(&body).ok_or_else(|| ClientError::Decode("friends list is not an array".into()))
+    }
+
+    // ---- users and worlds ----
+
+    /// `GET users/{id}`. A missing user is `Api { status: 404, .. }`.
+    pub async fn get_user(&self, id: &str) -> Result<User, ClientError> {
+        let body = self.send(&user::user(id)).await?;
+        user::parse_user(&body).ok_or_else(|| ClientError::Decode("user is not an object with an id".into()))
+    }
+
+    /// `GET worlds/{id}`. A missing world is `Api { status: 404, .. }`.
+    pub async fn get_world(&self, id: &str) -> Result<World, ClientError> {
+        let body = self.send(&world::world(id)).await?;
+        world::parse_world(&body).ok_or_else(|| ClientError::Decode("world is not an object with an id".into()))
     }
 
     // ---- transport ----

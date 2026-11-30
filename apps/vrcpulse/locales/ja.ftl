@@ -91,3 +91,68 @@ two-factor-invalid-recovery = 8文字のリカバリーコードを入力して�
 ## friends
 friends-load-failed = フレンドを読み込めませんでした。
 friends-retry = 再試行
+friends-title = フレンド
+friends-online-count = { $n }人オンライン
+friends-refresh = フレンドを更新
+friends-refreshing = 更新中
+friends-search = フレンドを検索
+friends-search-vrchat = VRChatを検索
+friends-loading = フレンドを読み込み中
+friends-truncated = オンラインのフレンドのうち最初の{ $n }人を表示しています。
+friends-together = { $n }人一緒
+friends-section-elsewhere = プライベートまたは移動中
+friends-section-website = ウェブサイトで閲覧中
+friends-section-offline = オフライン
+friends-empty = 今オンラインのフレンドはいません。
+friends-no-match = “{ $query }”に一致するフレンドはいません。
+friends-last-seen = 最終オンライン { $when }
+friends-favorite = お気に入り
+
+## places
+place-private = プライベートインスタンス
+place-traveling = 移動中…
+place-website = ウェブサイトで閲覧中
+place-offline = オフライン
+access-public = Public
+access-friends-plus = Friends+
+access-friends = Friends
+access-invite-plus = Invite+
+access-invite = Invite
+access-group-public = Group Public
+access-group-plus = Group+
+access-group = Group
+
+## status and trust
+status-join-me = Join Me
+status-online = オンライン
+status-ask-me = Ask Me
+status-busy = 取り込み中
+status-offline = オフライン
+trust-visitor = Visitor
+trust-new = New User
+trust-user = User
+trust-known = Known User
+trust-trusted = Trusted User
+
+## time
+time-just-now = たった今
+time-minutes-ago = { $n }分前
+time-hours-ago = { $n }時間前
+time-days-ago = { $n }日前
+time-date = { $date }
+
+## profile
+profile-back = 戻る
+profile-loading = プロフィールを読み込み中
+profile-not-found = ユーザーが見つかりませんでした。
+profile-load-failed = プロフィールを読み込めませんでした。
+profile-details-failed = プロフィールの詳細を読み込めませんでした。
+profile-section-profile = プロフィール
+profile-section-bio = 自己紹介
+profile-trust = 信頼ランク
+profile-platform = プラットフォーム
+profile-location = 場所
+profile-last-login = 最終ログイン
+profile-last-activity = 最終アクティビティ
+profile-joined = 登録日
+profile-badges = バッジ

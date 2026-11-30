@@ -9,3 +9,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = "0.22"
 percent-encoding = "2"
+# Timestamp parsing for last-login / joined dates. Parsing only: no clock access, so
+# it stays safe on wasm32.
+time = { version = "0.3", features = ["parsing", "macros"] }

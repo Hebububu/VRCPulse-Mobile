@@ -4,10 +4,12 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use vrc_engine::{global, AuthError, AuthSession, CurrentUser, Friend, Password, StoreError, TwoFactorMethod, UserStatus};
+use vrc_engine::{global, AuthError, AuthSession, CurrentUser, Friend, Password, StoreError, TwoFactorMethod, User, UserStatus, World};
+use vrc_protocol::{classify, image::shape_name, parse_timestamp, trust_rank, ImageShape};
 
 use super::{secure_store, AppError, LoginStep, Profile, TwoFactorKind, VerifyError};
-use crate::live_friends::{platform_label, FriendsError, FriendsLoad, LiveFriend, LivePlace};
+use crate::i18n;
+use crate::live_friends::{platform_label, BadgeInfo, Detail, FetchError, FriendsLoad, FullProfile, LivePerson, LivePlace, LiveWorld};
 use crate::mock::Status;
 
 fn session() -> Result<Arc<AuthSession>, AppError> {
@@ -104,29 +106,129 @@ fn kind(method: &TwoFactorMethod) -> Option<TwoFactorKind> {
 }
 
 /// Online friends (`GET auth/user/friends`, all pages).
-pub async fn friends_online() -> Result<FriendsLoad, FriendsError> {
+pub async fn friends_online() -> Result<FriendsLoad, FetchError> {
     match run_raw(|s| async move { s.friends_online().await }).await {
         Ok(Ok(online)) => {
-            Ok(FriendsLoad { friends: online.friends.into_iter().map(live_friend).collect(), truncated: online.truncated })
+            log_payload_shapes(&online.friends);
+            Ok(FriendsLoad { friends: online.friends.into_iter().map(live_person).collect(), truncated: online.truncated })
         }
-        Ok(Err(AuthError::SessionExpired)) => Err(FriendsError::Expired),
-        Ok(Err(e)) => Err(FriendsError::Other(app_error(e))),
-        Err(e) => Err(FriendsError::Other(e)),
+        Ok(Err(e)) => Err(fetch_error(e)),
+        Err(e) => Err(FetchError::Other(e)),
     }
 }
 
-fn live_friend(f: Friend) -> LiveFriend {
-    LiveFriend {
+/// `GET users/{id}`: the person plus their full profile. `Ok(None)` for a 404.
+pub async fn user(id: String) -> Result<Option<LivePerson>, FetchError> {
+    match run_raw(|s| async move { s.user(&id).await }).await {
+        Ok(Ok(found)) => Ok(found.map(person_from_user)),
+        Ok(Err(e)) => Err(fetch_error(e)),
+        Err(e) => Err(FetchError::Other(e)),
+    }
+}
+
+/// `GET worlds/{id}` for each id (at most 3 in flight). One result per id that
+/// finished; ids missing from the result count as failed.
+pub async fn worlds(ids: Vec<String>) -> Vec<(String, Result<LiveWorld, FetchError>)> {
+    match run_raw(|s| async move { Ok(s.worlds(ids).await) }).await {
+        Ok(Ok(results)) => results.into_iter().map(|(id, r)| (id, r.map(live_world).map_err(fetch_error))).collect(),
+        Ok(Err(_)) | Err(_) => Vec::new(),
+    }
+}
+
+fn fetch_error(e: AuthError) -> FetchError {
+    match e {
+        AuthError::SessionExpired => FetchError::Expired,
+        other => FetchError::Other(app_error(other)),
+    }
+}
+
+/// Logs which picture URL shapes and profile fields the friends list carries: counts
+/// and shape names only, never values. Settles design Open Questions 1 and 2 from a
+/// device log (`adb logcat | Select-String "friends payload"`).
+fn log_payload_shapes(friends: &[Friend]) {
+    let shapes = |pick: fn(&Friend) -> &str| {
+        let mut counts = [0usize; 3];
+        for f in friends {
+            let url = pick(f);
+            if !url.is_empty() {
+                counts[match classify(url) {
+                    ImageShape::Sized => 0,
+                    ImageShape::File => 1,
+                    ImageShape::Other => 2,
+                }] += 1;
+            }
+        }
+        format!(
+            "{}={} {}={} {}={}",
+            shape_name(ImageShape::Sized),
+            counts[0],
+            shape_name(ImageShape::File),
+            counts[1],
+            shape_name(ImageShape::Other),
+            counts[2]
+        )
+    };
+    let has = |pick: fn(&Friend) -> bool| friends.iter().filter(|f| pick(f)).count();
+    dioxus::logger::tracing::info!(
+        "friends payload: n={} iconUrl[{}] picThumb[{}] userIcon[{}] profilePicOverride[{}] avatarThumb[{}] bio={} tags={} last_login={} pronouns={}",
+        friends.len(),
+        shapes(|f| &f.icon_url),
+        shapes(|f| &f.profile_pic_override_thumbnail),
+        shapes(|f| &f.user_icon),
+        shapes(|f| &f.profile_pic_override),
+        shapes(|f| &f.current_avatar_thumbnail_image_url),
+        has(|f| !f.bio.is_empty()),
+        has(|f| !f.tags.is_empty()),
+        has(|f| !f.last_login.is_empty()),
+        has(|f| !f.pronouns.is_empty()),
+    );
+}
+
+fn live_person(f: Friend) -> LivePerson {
+    LivePerson {
         place: LivePlace::from_location(f.location()),
         thumb_url: f.thumb_url().map(str::to_string),
         platform: platform_label(&f.last_platform),
         status: status(&f.status),
+        trust: trust_rank(&f.tags),
+        last_login: parse_timestamp(&f.last_login),
         id: f.id,
         display_name: f.display_name,
         status_description: f.status_description,
         favorite: false,
-        linkable: false,
+        bio: f.bio,
+        bio_links: f.bio_links,
+        pronouns: f.pronouns,
+        detail: Detail::NotLoaded,
     }
+}
+
+fn person_from_user(u: User) -> LivePerson {
+    let profile = FullProfile {
+        date_joined: parse_timestamp(&u.date_joined),
+        last_activity: parse_timestamp(&u.last_activity),
+        badges: u.badges.iter().map(|b| BadgeInfo { name: b.badge_name.clone(), image_url: b.badge_image_url.clone() }).collect(),
+    };
+    LivePerson {
+        place: LivePlace::from_location(vrc_protocol::Location::parse(&u.location)),
+        thumb_url: u.thumb_url().map(str::to_string),
+        platform: platform_label(&u.last_platform),
+        status: status(&u.status),
+        trust: trust_rank(&u.tags),
+        last_login: parse_timestamp(&u.last_login),
+        id: u.id,
+        display_name: u.display_name,
+        status_description: u.status_description,
+        favorite: false,
+        bio: u.bio,
+        bio_links: u.bio_links,
+        pronouns: u.pronouns,
+        detail: Detail::Ready { profile, fetched_at: i18n::now() },
+    }
+}
+
+fn live_world(w: World) -> LiveWorld {
+    LiveWorld { thumb_url: w.thumb_url().map(str::to_string), id: w.id, name: w.name }
 }
 
 fn status(s: &UserStatus) -> Status {

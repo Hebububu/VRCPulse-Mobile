@@ -16,7 +16,11 @@ use dioxus_i18n::fluent::{FluentArgs, FluentValue};
 use dioxus_i18n::prelude::{i18n, use_init_i18n, I18nConfig};
 use dioxus_i18n::unic_langid::{langid, LanguageIdentifier};
 
+use vrc_protocol::{Access, OffsetDateTime, TrustRank};
+
 use crate::auth::{AppError, LoginError, Notice, TwoFactorKind};
+use crate::live_friends::{LivePlace, LiveWorld};
+use crate::mock::Status;
 use crate::theme::ThemePref;
 
 const STORAGE_KEY: &str = "vrcpulse.locale";
@@ -270,6 +274,106 @@ pub fn two_factor_invalid_message(kind: TwoFactorKind) -> Msg {
     })
 }
 
+/// The current time. Views and stores call this, never `OffsetDateTime::now_utc()`:
+/// on wasm32 that reaches `SystemTime::now()`, which panics in the browser.
+pub fn now() -> OffsetDateTime {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let nanos = (js_sys::Date::now() * 1_000_000.0) as i128;
+        OffsetDateTime::from_unix_timestamp_nanos(nanos).unwrap_or(OffsetDateTime::UNIX_EPOCH)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        OffsetDateTime::now_utc()
+    }
+}
+
+/// "just now", "5 min ago", "3 h ago", "2 d ago", then an absolute date after 30 days.
+/// A time in the future (clock skew) reads as "just now".
+pub fn time_since(then: OffsetDateTime, now: OffsetDateTime) -> Msg {
+    let secs = (now - then).whole_seconds().max(0);
+    let n = |unit: i64| FluentValue::from(secs / unit);
+    match secs {
+        0..=59 => Msg::new("time-just-now"),
+        60..=3599 => Msg::new("time-minutes-ago").arg("n", n(60)),
+        3600..=86_399 => Msg::new("time-hours-ago").arg("n", n(3600)),
+        _ if secs < 30 * 86_400 => Msg::new("time-days-ago").arg("n", n(86_400)),
+        _ => date_label(then),
+    }
+}
+
+/// A calendar date, `YYYY-MM-DD` in every language.
+pub fn date_label(t: OffsetDateTime) -> Msg {
+    Msg::new("time-date").arg("date", format!("{:04}-{:02}-{:02}", t.year(), u8::from(t.month()), t.day()))
+}
+
+pub fn status_label(s: Status) -> Msg {
+    Msg::new(match s {
+        Status::JoinMe => "status-join-me",
+        Status::Online => "status-online",
+        Status::AskMe => "status-ask-me",
+        Status::Busy => "status-busy",
+        Status::Offline => "status-offline",
+    })
+}
+
+pub fn trust_label(t: TrustRank) -> Msg {
+    Msg::new(match t {
+        TrustRank::Visitor => "trust-visitor",
+        TrustRank::New => "trust-new",
+        TrustRank::User => "trust-user",
+        TrustRank::Known => "trust-known",
+        TrustRank::Trusted => "trust-trusted",
+    })
+}
+
+pub fn access_label(a: Access) -> Msg {
+    Msg::new(match a {
+        Access::Public => "access-public",
+        Access::FriendsPlus => "access-friends-plus",
+        Access::Friends => "access-friends",
+        Access::InvitePlus => "access-invite-plus",
+        Access::Invite => "access-invite",
+        Access::GroupPublic => "access-group-public",
+        Access::GroupPlus => "access-group-plus",
+        Access::Group => "access-group",
+    })
+}
+
+/// Where someone is, as a short label for rows. Instances use [`place_title`].
+pub fn place_label(place: &LivePlace) -> Option<Msg> {
+    Some(Msg::new(match place {
+        LivePlace::Instance { .. } => return None,
+        LivePlace::Private => "place-private",
+        LivePlace::Traveling => "place-traveling",
+        LivePlace::Website => "place-website",
+        LivePlace::Offline { .. } => "place-offline",
+    }))
+}
+
+/// Instance header: "World · Access · Region" once the world is known, otherwise
+/// "Access · Region · #1201". Other places use their row label.
+pub fn place_title(place: &LivePlace, world: Option<&LiveWorld>) -> String {
+    match place {
+        LivePlace::Instance { access, region, instance_no, .. } => {
+            let mut parts: Vec<String> = Vec::new();
+            let name = world.map(|w| w.name.as_str()).filter(|n| !n.is_empty());
+            if let Some(n) = name {
+                parts.push(n.to_string());
+            }
+            parts.push(render(&access_label(*access)));
+            if let Some(r) = region {
+                parts.push(r.clone());
+            }
+            if name.is_none() && !instance_no.is_empty() {
+                parts.push(format!("#{instance_no}"));
+            }
+            parts.join(" · ")
+        }
+        other => place_label(other).map(|m| render(&m)).unwrap_or_default(),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -482,6 +586,31 @@ pub(crate) mod tests {
                 login_error_message(&LoginError::InvalidCode(k)),
             ]);
         }
+        for s in [Status::JoinMe, Status::Online, Status::AskMe, Status::Busy, Status::Offline] {
+            msgs.push(status_label(s));
+        }
+        for r in [TrustRank::Visitor, TrustRank::New, TrustRank::User, TrustRank::Known, TrustRank::Trusted] {
+            msgs.push(trust_label(r));
+        }
+        for a in [
+            Access::Public,
+            Access::FriendsPlus,
+            Access::Friends,
+            Access::InvitePlus,
+            Access::Invite,
+            Access::GroupPublic,
+            Access::GroupPlus,
+            Access::Group,
+        ] {
+            msgs.push(access_label(a));
+        }
+        for p in [LivePlace::Private, LivePlace::Traveling, LivePlace::Website, LivePlace::Offline { last_seen: None }] {
+            msgs.extend(place_label(&p));
+        }
+        let t0 = OffsetDateTime::UNIX_EPOCH;
+        for secs in [0u64, 90, 7200, 3 * 86_400, 90 * 86_400] {
+            msgs.push(time_since(t0, t0 + std::time::Duration::from_secs(secs)));
+        }
         for locale in AppLocale::ALL {
             for msg in &msgs {
                 assert!(!resolve(locale, msg).trim().is_empty(), "{locale:?}: {} is empty", msg.key);
@@ -556,5 +685,24 @@ pub(crate) mod tests {
                 assert!(!resolve(locale, &theme_label(pref)).is_empty());
             }
         }
+    }
+
+    #[test]
+    fn time_since_buckets() {
+        let t0 = OffsetDateTime::UNIX_EPOCH;
+        let at = |secs: u64| t0 + std::time::Duration::from_secs(secs);
+        let en = |m: Msg| resolve(AppLocale::En, &m);
+        assert_eq!(en(time_since(t0, at(0))), "just now");
+        assert_eq!(en(time_since(at(100), t0)), "just now", "future reads as now");
+        assert_eq!(en(time_since(t0, at(59))), "just now");
+        assert_eq!(en(time_since(t0, at(60))), "1 min ago");
+        assert_eq!(en(time_since(t0, at(3599))), "59 min ago");
+        assert_eq!(en(time_since(t0, at(3600))), "1 h ago");
+        assert_eq!(en(time_since(t0, at(86_399))), "23 h ago");
+        assert_eq!(en(time_since(t0, at(86_400))), "1 d ago");
+        assert_eq!(en(time_since(t0, at(29 * 86_400))), "29 d ago");
+        assert_eq!(en(time_since(t0, at(30 * 86_400))), "1970-01-01");
+        assert_eq!(resolve(AppLocale::Ko, &time_since(t0, at(7200))), "2시간 전");
+        assert_eq!(resolve(AppLocale::Ja, &time_since(t0, at(7200))), "2時間前");
     }
 }

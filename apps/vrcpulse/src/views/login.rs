@@ -208,11 +208,13 @@ pub fn Login() -> Element {
     }
 }
 
+const LOGO: Asset = asset!("/assets/logo.png");
+
 #[component]
 fn Brand() -> Element {
     rsx! {
         div { class: "brand",
-            div { class: "brand-mark", "VP" }
+            img { class: "brand-mark", src: LOGO, alt: "" }
             h1 { "VRCPulse" }
             p { class: "lead", {tr!("login-tagline")} }
         }

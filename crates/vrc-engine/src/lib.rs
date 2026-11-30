@@ -4,12 +4,14 @@
 pub mod auth;
 pub mod friends;
 pub mod global;
+pub mod people;
 pub mod ports;
 
 pub use auth::{AuthError, AuthSession, LoginStep, SignedIn, SESSION_KEY};
 pub use friends::{OnlineFriends, MAX_PAGES};
+pub use people::MAX_WORLD_LOOKUPS;
 pub use ports::{MemoryStore, SecureStore, StoreError};
 
 /// Types hosts need without depending on the lower crates directly.
 pub use vrc_client::{Password, SessionCookies, VrcClient, USER_AGENT};
-pub use vrc_protocol::{Access, CurrentUser, Friend, Instance, Location, TwoFactorMethod, UserStatus};
+pub use vrc_protocol::{Access, CurrentUser, Friend, Instance, Location, TwoFactorMethod, User, UserStatus, World};

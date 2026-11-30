@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::components::{Avatar, Icon, IconName};
+use crate::components::{RemoteImage, Icon, IconName};
 use crate::mock::{Friend, Place};
 use crate::Route;
 
@@ -14,7 +14,7 @@ pub fn FriendRow(friend: Friend) -> Element {
     };
     rsx! {
         Link { class: "row", to: Route::UserDetail { id: friend.id.to_string() },
-            Avatar { initials: friend.initials(), status: friend.status }
+            RemoteImage { initials: friend.initials(), status: friend.status }
             div { class: "row-main",
                 div { class: "row-title",
                     "{friend.name}"

@@ -93,3 +93,68 @@ two-factor-invalid-recovery = Enter an 8-character recovery code.
 ## friends
 friends-load-failed = Couldn't load friends.
 friends-retry = Retry
+friends-title = Friends
+friends-online-count = { $n } online
+friends-refresh = Refresh friends
+friends-refreshing = Refreshing
+friends-search = Search friends
+friends-search-vrchat = Search VRChat
+friends-loading = Loading friends
+friends-truncated = Showing the first { $n } online friends.
+friends-together = { $n } together
+friends-section-elsewhere = Private or traveling
+friends-section-website = On website
+friends-section-offline = Offline
+friends-empty = No friends online right now.
+friends-no-match = No friends match “{ $query }”.
+friends-last-seen = Last seen { $when }
+friends-favorite = Favorite
+
+## places (access types and trust ranks are VRChat's own names; see docs/designs/i18n.md premise 4)
+place-private = Private instance
+place-traveling = Traveling…
+place-website = On website
+place-offline = Offline
+access-public = Public
+access-friends-plus = Friends+
+access-friends = Friends
+access-invite-plus = Invite+
+access-invite = Invite
+access-group-public = Group Public
+access-group-plus = Group+
+access-group = Group
+
+## status and trust
+status-join-me = Join Me
+status-online = Online
+status-ask-me = Ask Me
+status-busy = Do Not Disturb
+status-offline = Offline
+trust-visitor = Visitor
+trust-new = New User
+trust-user = User
+trust-known = Known User
+trust-trusted = Trusted User
+
+## time
+time-just-now = just now
+time-minutes-ago = { $n } min ago
+time-hours-ago = { $n } h ago
+time-days-ago = { $n } d ago
+time-date = { $date }
+
+## profile
+profile-back = Back
+profile-loading = Loading profile
+profile-not-found = This user wasn't found.
+profile-load-failed = Couldn't load this profile.
+profile-details-failed = Couldn't load the full profile.
+profile-section-profile = Profile
+profile-section-bio = Bio
+profile-trust = Trust rank
+profile-platform = Platform
+profile-location = Location
+profile-last-login = Last login
+profile-last-activity = Last active
+profile-joined = Joined
+profile-badges = Badges

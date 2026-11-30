@@ -1,10 +1,15 @@
 use dioxus::prelude::*;
 
 use crate::components::{
-    ActionSheet, Avatar, BackLink, ConfirmSheet, EmptyState, EntityRow, Heatmap, InviteSheet, KeyValue,
-    NoteMemoSheet, Section, SheetAction, TabStrip, TagChips, Toast,
+    ActionSheet, BackLink, ConfirmSheet, EmptyState, EntityRow, Heatmap, InviteSheet, KeyValue,
+    NoteMemoSheet, RemoteImage, Section, SheetAction, TabStrip, TagChips, Toast,
 };
+use crate::auth::use_auth;
+use crate::i18n::{self, app_error_message, date_label, place_title, render, status_label, time_since, tr, trust_label};
+use crate::live_friends::Detail;
 use crate::mock::{self, Membership, Place, Relation};
+use crate::people_state::use_people;
+use crate::worlds_state::use_worlds;
 use crate::Route;
 
 const TABS: [&str; 5] = ["Info", "Groups", "Worlds", "Avatars", "Activity"];
@@ -12,10 +17,24 @@ const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
 
 /// Any user's profile: friends, people from search, group members, request senders.
 /// Keyed by id so opening another user from this page starts with fresh state.
+///
+/// People the store knows (friends, and anyone fetched before) get the live profile.
+/// Ids from screens that still run on mock data (search, groups, inbox, favorites)
+/// keep the mock page: they never match a real VRChat id, so fetching them would only
+/// end in "not found". On native builds every other id is fetched from VRChat.
 #[component]
 pub fn UserDetail(id: String) -> Element {
-    rsx! {
-        UserPage { key: "{id}", id: id.clone() }
+    let store = use_people();
+    let known = store.state.read().people.contains_key(&id);
+    let mock_only = mock::user(&id).is_some();
+    if known || (!mock_only && !cfg!(target_arch = "wasm32")) {
+        rsx! {
+            LiveProfile { key: "{id}", id: id.clone() }
+        }
+    } else {
+        rsx! {
+            UserPage { key: "{id}", id: id.clone() }
+        }
     }
 }
 
@@ -141,7 +160,7 @@ fn UserPage(id: String) -> Element {
         BackLink { label: "Back", fallback: Route::Friends {} }
 
         div { class: "profile-head",
-            Avatar { initials: user.initials(), status: user.status, large: true }
+            RemoteImage { initials: user.initials(), status: user.status, large: true }
             h1 { "{name}" }
             p { class: "profile-meta",
                 span { class: "status-dot inline {user.status.class()}" }
@@ -410,6 +429,124 @@ fn ActivityTab(user_id: String, period: Signal<usize>) -> Element {
                 KeyValue { label: "Most active time", value: format!("{busiest_hour:02}:00 – {:02}:00", (busiest_hour + 1) % 24) }
             }
             p { class: "hint", "Based on what VRCPulse saw while collecting. Gaps aren't counted." }
+        }
+    }
+}
+
+/// A live person's profile (friends and anyone fetched through `GET users/{id}`). Opens
+/// at once from what the store already has; the full profile fills in when loaded.
+#[component]
+fn LiveProfile(id: String) -> Element {
+    let auth = use_auth();
+    let store = use_people();
+    let worlds = use_worlds();
+    {
+        let id = id.clone();
+        use_hook(move || store.open_profile(auth, id));
+    }
+
+    let state = store.state.read();
+    let back = rsx! {
+        BackLink { label: tr!("profile-back"), fallback: Route::Friends {} }
+    };
+    let Some(person) = state.people.get(&id).cloned() else {
+        let missing = state.missing.contains(&id);
+        drop(state);
+        return rsx! {
+            {back}
+            if missing {
+                EmptyState { text: tr!("profile-not-found") }
+            } else {
+                div { class: "loading-block", role: "status", "aria-label": tr!("profile-loading"),
+                    span { class: "spinner lg" }
+                }
+            }
+        };
+    };
+    drop(state);
+
+    let now = i18n::now();
+    let mut chips = vec![render(&trust_label(person.trust))];
+    if !person.platform.is_empty() {
+        chips.push(person.platform.clone());
+    }
+    let world = person.place.world_id().and_then(|w| worlds.get(w));
+    let location = place_title(&person.place, world.as_ref());
+    let links = person.bio_links.clone();
+    let profile = match &person.detail {
+        Detail::Ready { profile, .. } => Some(profile.clone()),
+        _ => None,
+    };
+    let badges: Vec<String> = profile.as_ref().map(|p| p.badges.iter().map(|b| b.name.clone()).filter(|n| !n.is_empty()).collect()).unwrap_or_default();
+
+    rsx! {
+        {back}
+
+        div { class: "profile-head",
+            RemoteImage { url: person.thumb_url.clone(), initials: person.initials(), status: person.status, large: true }
+            h1 { "{person.display_name}" }
+            p { class: "profile-meta",
+                span { class: "status-dot inline {person.status.class()}" }
+                {render(&status_label(person.status))}
+                if !person.pronouns.is_empty() {
+                    " · {person.pronouns}"
+                }
+            }
+            if !person.status_description.is_empty() {
+                p { class: "profile-quote", "{person.status_description}" }
+            }
+            TagChips { tags: chips }
+        }
+
+        Section { title: tr!("profile-section-profile"),
+            if !location.is_empty() {
+                KeyValue { label: tr!("profile-location"), value: location }
+            }
+            KeyValue { label: tr!("profile-trust"), value: render(&trust_label(person.trust)) }
+            if !person.platform.is_empty() {
+                KeyValue { label: tr!("profile-platform"), value: person.platform.clone() }
+            }
+            if let Some(t) = person.last_login {
+                KeyValue { label: tr!("profile-last-login"), value: render(&time_since(t, now)) }
+            }
+            if let Some(t) = profile.as_ref().and_then(|p| p.last_activity) {
+                KeyValue { label: tr!("profile-last-activity"), value: render(&time_since(t, now)) }
+            }
+            if let Some(t) = profile.as_ref().and_then(|p| p.date_joined) {
+                KeyValue { label: tr!("profile-joined"), value: render(&date_label(t)) }
+            }
+            {match &person.detail {
+                Detail::Loading | Detail::NotLoaded => rsx! {
+                    div { class: "row", role: "status", "aria-label": tr!("profile-loading"),
+                        span { class: "spinner" }
+                    }
+                },
+                Detail::Failed(e) => {
+                    let id = id.clone();
+                    rsx! {
+                        div { class: "notice inline-error", role: "alert",
+                            span { {format!("{} {}", tr!("profile-details-failed"), render(&app_error_message(e)))} }
+                            button { class: "btn small", onclick: move |_| store.open_profile(auth, id.clone()), {tr!("friends-retry")} }
+                        }
+                    }
+                }
+                Detail::Ready { .. } => rsx! {},
+            }}
+        }
+
+        if !badges.is_empty() {
+            Section { title: tr!("profile-badges"),
+                TagChips { tags: badges }
+            }
+        }
+
+        if !person.bio.is_empty() || !links.is_empty() {
+            Section { title: tr!("profile-section-bio"),
+                if !person.bio.is_empty() {
+                    p { class: "text-block", "{person.bio}" }
+                }
+                TagChips { tags: links }
+            }
         }
     }
 }

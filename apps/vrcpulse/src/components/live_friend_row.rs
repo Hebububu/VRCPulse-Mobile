@@ -1,38 +1,31 @@
 use dioxus::prelude::*;
 
-use crate::components::{Avatar, Icon, IconName};
-use crate::live_friends::{LiveFriend, LivePlace};
+use crate::components::{Icon, IconName, RemoteImage};
+use crate::i18n::{place_label, render, tr};
+use crate::live_friends::{LivePerson, LivePlace};
 use crate::Route;
 
-/// One friend in the Friends tab. Demo rows open the profile; live rows don't link
-/// until `GET users/{id}` backs the detail screen.
+/// One person in the Friends tab. Every row opens the profile.
 #[component]
-pub fn LiveFriendRow(friend: LiveFriend) -> Element {
-    let subtitle = match (&friend.place, friend.status_description.as_str()) {
-        (LivePlace::Offline { last_seen: Some(seen) }, _) => format!("Last seen {seen}"),
-        (_, "") => friend.place.label(),
+pub fn PersonRow(person: LivePerson) -> Element {
+    let subtitle = match (&person.place, person.status_description.as_str()) {
+        (LivePlace::Offline { last_seen: Some(seen) }, _) => tr!("friends-last-seen", when: seen.clone()),
+        (place, "") => place_label(place).map(|m| render(&m)).unwrap_or_default(),
         (_, desc) => desc.to_string(),
     };
-    let body = rsx! {
-        Avatar { initials: friend.initials(), status: friend.status }
-        div { class: "row-main",
-            div { class: "row-title",
-                "{friend.display_name}"
-                if friend.favorite {
-                    span { class: "fav", title: "Favorite", Icon { name: IconName::StarFill, size: 12 } }
+    rsx! {
+        Link { class: "row", to: Route::UserDetail { id: person.id.clone() },
+            RemoteImage { url: person.thumb_url.clone(), initials: person.initials(), status: person.status }
+            div { class: "row-main",
+                div { class: "row-title",
+                    "{person.display_name}"
+                    if person.favorite {
+                        span { class: "fav", title: tr!("friends-favorite"), Icon { name: IconName::StarFill, size: 12 } }
+                    }
                 }
+                div { class: "row-sub", "{subtitle}" }
             }
-            div { class: "row-sub", "{subtitle}" }
-        }
-        span { class: "row-meta", "{friend.platform}" }
-    };
-    if friend.linkable {
-        rsx! {
-            Link { class: "row", to: Route::UserDetail { id: friend.id.clone() }, {body} }
-        }
-    } else {
-        rsx! {
-            div { class: "row", {body} }
+            span { class: "row-meta", "{person.platform}" }
         }
     }
 }

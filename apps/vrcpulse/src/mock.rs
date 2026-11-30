@@ -90,6 +90,8 @@ pub struct Friend {
     pub note: &'static str,
     pub favorite: bool,
     pub last_seen: &'static str,
+    /// ISO-8601, as VRChat sends `last_login` (rendered through `i18n::time_since`).
+    pub last_login: &'static str,
 }
 
 impl Friend {
@@ -125,6 +127,7 @@ pub fn friends() -> Vec<Friend> {
             note: "Met at the Sunset Bar opening",
             favorite: true,
             last_seen: "now",
+            last_login: "2026-11-29T23:50:00Z",
         },
         Friend {
             id: "usr_bob",
@@ -138,6 +141,7 @@ pub fn friends() -> Vec<Friend> {
             note: "",
             favorite: true,
             last_seen: "now",
+            last_login: "2026-11-29T23:50:00Z",
         },
         Friend {
             id: "usr_chen",
@@ -151,6 +155,7 @@ pub fn friends() -> Vec<Friend> {
             note: "",
             favorite: false,
             last_seen: "now",
+            last_login: "2026-11-29T23:50:00Z",
         },
         Friend {
             id: "usr_dana",
@@ -164,6 +169,7 @@ pub fn friends() -> Vec<Friend> {
             note: "Commissions open in Jan",
             favorite: false,
             last_seen: "now",
+            last_login: "2026-11-29T23:50:00Z",
         },
         Friend {
             id: "usr_emil",
@@ -177,6 +183,7 @@ pub fn friends() -> Vec<Friend> {
             note: "",
             favorite: false,
             last_seen: "now",
+            last_login: "2026-11-29T23:50:00Z",
         },
         Friend {
             id: "usr_fumi",
@@ -190,6 +197,7 @@ pub fn friends() -> Vec<Friend> {
             note: "",
             favorite: true,
             last_seen: "now",
+            last_login: "2026-11-29T23:50:00Z",
         },
         Friend {
             id: "usr_gwen",
@@ -203,6 +211,7 @@ pub fn friends() -> Vec<Friend> {
             note: "",
             favorite: false,
             last_seen: "2 h ago",
+            last_login: "2026-11-29T22:00:00Z",
         },
         Friend {
             id: "usr_hiro",
@@ -216,6 +225,7 @@ pub fn friends() -> Vec<Friend> {
             note: "",
             favorite: false,
             last_seen: "3 d ago",
+            last_login: "2026-11-27T10:00:00Z",
         },
     ]
 }
@@ -290,6 +300,7 @@ pub fn others() -> Vec<Friend> {
             note: "",
             favorite: false,
             last_seen: "now",
+            last_login: "2026-11-29T23:50:00Z",
         },
         Friend {
             id: "usr_jun",
@@ -303,6 +314,7 @@ pub fn others() -> Vec<Friend> {
             note: "",
             favorite: false,
             last_seen: "now",
+            last_login: "2026-11-29T23:50:00Z",
         },
         Friend {
             id: "usr_kai",
@@ -316,6 +328,7 @@ pub fn others() -> Vec<Friend> {
             note: "",
             favorite: false,
             last_seen: "1 d ago",
+            last_login: "2026-11-29T10:00:00Z",
         },
     ]
 }
