@@ -4,7 +4,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 
 use crate::auth::{use_auth, AuthStatus};
-use crate::components::{Icon, IconName};
+use crate::components::{Icon, IconName, SessionLoading};
 use crate::i18n::{notice_message, render_all};
 use crate::mock;
 use crate::Route;
@@ -39,13 +39,12 @@ fn tab_for(route: &Route) -> Option<Tab> {
 
 /// App shell for signed-in screens: scrolling content plus a bottom tab bar.
 /// Signed-out visitors (including deep links) are sent to the login screen. While the
-/// saved session is still being restored the shell renders nothing and keeps the
+/// saved session is still being restored the shell shows a loader and keeps the
 /// route, so a deep link opened at launch lands where it pointed.
 #[component]
 pub fn TabLayout() -> Element {
     let nav = use_navigator();
     let auth = use_auth();
-    let signed_in = matches!(*auth.status.read(), AuthStatus::SignedIn(_));
     use_effect(move || {
         if matches!(*auth.status.read(), AuthStatus::SignedOut { .. }) {
             nav.replace(Route::Login {});
@@ -58,6 +57,12 @@ pub fn TabLayout() -> Element {
     let active = tab_for(&route).unwrap_or(last.get());
     last.set(active);
 
+    match &*auth.status.read() {
+        AuthStatus::Checking => return rsx! { SessionLoading {} },
+        AuthStatus::SignedOut { .. } => return rsx! {},
+        AuthStatus::SignedIn(_) => {}
+    }
+
     let unread = mock::notifications().iter().filter(|n| n.unread).count();
     let tabs = [
         (Tab::Friends, Route::Friends {}, IconName::Users, "Friends"),
@@ -65,10 +70,6 @@ pub fn TabLayout() -> Element {
         (Tab::Alerts, Route::Inbox {}, IconName::Bell, "Alerts"),
         (Tab::Me, Route::Me {}, IconName::UserCircle, "Me"),
     ];
-
-    if !signed_in {
-        return rsx! {};
-    }
 
     rsx! {
         div { class: "shell",

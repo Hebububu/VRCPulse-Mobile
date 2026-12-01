@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::auth::{backend, use_auth, AuthStatus, LoginError, LoginStep, TwoFactorKind, VerifyError};
+use crate::components::{SessionLoading, LOGO};
 use crate::i18n::{
     login_error_message, notice_message, render, render_all, tr, two_factor_field_label, two_factor_prompt, two_factor_switch_label,
 };
@@ -93,12 +94,7 @@ pub fn Login() -> Element {
     let status = auth.status.read().clone();
     let notice = match &status {
         AuthStatus::Checking | AuthStatus::SignedIn(_) => {
-            return rsx! {
-                div { class: "login",
-                    Brand {}
-                    p { class: "hint", role: "status", {tr!("login-signing-you-in")} }
-                }
-            };
+            return rsx! { SessionLoading {} };
         }
         AuthStatus::SignedOut { notice } => notice.clone(),
     };
@@ -207,8 +203,6 @@ pub fn Login() -> Element {
         }
     }
 }
-
-const LOGO: Asset = asset!("/assets/logo.png");
 
 #[component]
 fn Brand() -> Element {

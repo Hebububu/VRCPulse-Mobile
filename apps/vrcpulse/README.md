@@ -50,14 +50,15 @@ at the workspace root, not Git Bash: dx rewrites path separators when `MSYSTEM` 
 dx serve --package vrcpulse --platform android --target aarch64-linux-android --device --no-default-features --features mobile
 ```
 
-Build the APK without a phone attached:
+Build the APK with the VRCPulse launcher icon without a phone attached:
 
 ```powershell
-dx build --package vrcpulse --platform android --target aarch64-linux-android --no-default-features --features mobile
+.\scripts\build-android.ps1
 ```
 
 The APK lands in `target/dx/vrcpulse/debug/android/app/app/build/outputs/apk/debug/app-debug.apk`.
-dx regenerates that Gradle project on every build, so don't edit it. Change `Dioxus.toml` instead.
+dx regenerates that Gradle project on every build. The script applies the custom
+launcher resources and rebuilds the APK.
 
 Notes:
 - Always pass `--target aarch64-linux-android`. With no device attached, dx on an x64
@@ -67,3 +68,16 @@ Notes:
   matches the API level the Rust code is linked against.
 - The session lives in memory on Android until the Keystore shim lands (T16). The app
   says "Signed in until the app closes" after sign-in.
+
+## iOS Home Screen icon
+
+On macOS with Xcode installed, run this after `dx build` for iOS and before
+installing or packaging the `.app`:
+
+```sh
+python3 scripts/ios_icon.py path/to/VRCPulse.app
+```
+
+This compiles the icon catalog into the bundle and signs it for Simulator use.
+For an already signed device build, pass `--device-identity "Apple Development: …"`
+with the signing identity that matches the provisioning profile.

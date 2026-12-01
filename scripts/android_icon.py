@@ -11,11 +11,12 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 LOGO = REPO / "images" / "VRCPulse.png"
+FLAT_ICON = REPO / "images" / "ios" / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon.png"
 DEFAULT_APP = REPO / "target" / "dx" / "vrcpulse" / "debug" / "android" / "app"
 DENSITIES = ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]
 
-# Adaptive icon (API 26+): white background, logo inset so the launcher's mask never
-# clips the speech bubble.
+# A 29% inset on each side leaves 45.36 dp of the 108 dp layer. The source logo
+# has a 488/512-width alpha bounding box, so it fills 60% of the 72 dp viewport.
 ADAPTIVE = """<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_background" />
@@ -30,7 +31,7 @@ BACKGROUND = """<?xml version="1.0" encoding="utf-8"?>
 FOREGROUND = """<?xml version="1.0" encoding="utf-8"?>
 <inset xmlns:android="http://schemas.android.com/apk/res/android"
     android:drawable="@mipmap/ic_launcher_logo"
-    android:inset="22%" />
+    android:inset="29%" />
 """
 
 
@@ -40,9 +41,10 @@ def main() -> int:
     if not res.is_dir():
         print(f"no Gradle res dir at {res}; run dx build first", file=sys.stderr)
         return 1
-    if not LOGO.is_file():
-        print(f"logo missing: {LOGO}", file=sys.stderr)
-        return 1
+    for image in (LOGO, FLAT_ICON):
+        if not image.is_file():
+            print(f"icon artwork missing: {image}", file=sys.stderr)
+            return 1
 
     for density in DENSITIES:
         folder = res / f"mipmap-{density}"
@@ -50,7 +52,7 @@ def main() -> int:
         # Same resource name with two extensions is a Gradle error: drop dx's webp.
         for old in folder.glob("ic_launcher.*"):
             old.unlink()
-        shutil.copyfile(LOGO, folder / "ic_launcher.png")
+        shutil.copyfile(FLAT_ICON, folder / "ic_launcher.png")
         shutil.copyfile(LOGO, folder / "ic_launcher_logo.png")
 
     (res / "mipmap-anydpi-v26").mkdir(exist_ok=True)

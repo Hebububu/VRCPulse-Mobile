@@ -325,6 +325,21 @@ h1 { font-size: 28px; line-height: 34px; font-weight: 600; letter-spacing: -0.6p
     display: block; object-fit: contain;
 }
 
+.session-loading {
+    min-height: 100vh; min-height: 100dvh;
+    padding: calc(var(--sp-6) + env(safe-area-inset-top))
+        calc(var(--page-x) + env(safe-area-inset-right))
+        calc(var(--sp-6) + env(safe-area-inset-bottom))
+        calc(var(--page-x) + env(safe-area-inset-left));
+    display: grid; place-content: center; justify-items: center; gap: var(--sp-2);
+    text-align: center;
+}
+.session-loading h1 { font-size: 32px; line-height: 40px; letter-spacing: -1.28px; }
+.session-loading-status {
+    display: flex; align-items: center; gap: var(--sp-2);
+    color: var(--fg-2); font-size: 14px; line-height: 20px;
+}
+
 /* ======================================================================
  * Components added for profiles, avatars, worlds, groups, and the inbox.
  * Same rules as above: neutral surfaces, brand color only for selection
@@ -530,7 +545,10 @@ button.back { border: none; background: transparent; cursor: pointer; font: inhe
 }
 .spinner.lg { width: 28px; height: 28px; border-width: 3px; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+@media (prefers-reduced-motion: reduce) {
+    .spinner { animation-duration: 2.4s; }
+    .session-loading .spinner { animation: none; }
+}
 .loading-block { display: flex; justify-content: center; padding: var(--sp-8) 0; }
 .inline-error {
     display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
