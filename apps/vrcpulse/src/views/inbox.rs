@@ -1,4 +1,5 @@
 use dioxus::prelude::*;
+use crate::i18n::tr;
 
 use crate::components::{RemoteImage, EmptyState, InviteSheet, TabStrip, Thumb, Toast};
 use crate::mock::{self, NotifKind, Notification, Status};
@@ -27,7 +28,7 @@ pub fn Inbox() -> Element {
     // Removes a handled notification and confirms what happened.
     let mut resolve = move |id: &'static str, msg: String| {
         items.write().retain(|n| n.id != id);
-        toast.set(Some(format!("{msg} (not connected yet)")));
+        toast.set(Some(tr!("toast-demo-action", action: msg)));
     };
 
     rsx! {
@@ -36,7 +37,7 @@ pub fn Inbox() -> Element {
             Link { class: "link-btn", to: Route::AlertRules {}, "Rules" }
         }
 
-        TabStrip { items: vec!["All", "Friends", "Groups"], active: filter, fill: true }
+        TabStrip { items: vec![crate::i18n::tr!("tab-all"), crate::i18n::tr!("tab-friends"), crate::i18n::tr!("tab-groups")], active: filter, fill: true }
 
         if unread > 0 {
             div { class: "list-tools",
@@ -76,13 +77,13 @@ pub fn Inbox() -> Element {
                     {match n.kind {
                         NotifKind::FriendRequest | NotifKind::GroupInvite => rsx! {
                             div { class: "notif-actions",
-                                button { class: "btn small primary", onclick: move |_| resolve(n.id, format!("Accepted {}", n.from)), "Accept" }
-                                button { class: "btn small", onclick: move |_| resolve(n.id, "Declined".into()), "Decline" }
+                                button { class: "btn small primary", onclick: move |_| resolve(n.id, tr!("toast-accepted-from", name: n.from)), "Accept" }
+                                button { class: "btn small", onclick: move |_| resolve(n.id, tr!("toast-declined")), "Decline" }
                             }
                         },
                         NotifKind::Invite => rsx! {
                             div { class: "notif-actions",
-                                button { class: "btn small primary", onclick: move |_| resolve(n.id, format!("Joining {}", n.detail)), "Join" }
+                                button { class: "btn small primary", onclick: move |_| resolve(n.id, tr!("toast-joining", name: n.detail)), "Join" }
                                 button {
                                     class: "btn small",
                                     onclick: {
@@ -95,7 +96,7 @@ pub fn Inbox() -> Element {
                         },
                         NotifKind::RequestInvite => rsx! {
                             div { class: "notif-actions",
-                                button { class: "btn small primary", onclick: move |_| resolve(n.id, format!("Invited {}", n.from)), "Invite" }
+                                button { class: "btn small primary", onclick: move |_| resolve(n.id, tr!("toast-invited", name: n.from)), "Invite" }
                                 button {
                                     class: "btn small",
                                     onclick: {
@@ -107,7 +108,7 @@ pub fn Inbox() -> Element {
                             }
                         },
                         _ => rsx! {
-                            button { class: "link-btn", "aria-label": "Dismiss", onclick: move |_| resolve(n.id, "Dismissed".into()), "Dismiss" }
+                            button { class: "link-btn", "aria-label": "Dismiss", onclick: move |_| resolve(n.id, tr!("toast-dismissed")), "Dismiss" }
                         },
                     }}
                 }
@@ -120,7 +121,7 @@ pub fn Inbox() -> Element {
             action_label: "Send reply",
             onsend: move |msg: String| {
                 if let Some(n) = reply_to() {
-                    let text = if msg.is_empty() { "Declined".to_string() } else { format!("Replied \"{msg}\"") };
+                    let text = if msg.is_empty() { tr!("toast-declined") } else { tr!("toast-replied", message: msg) };
                     resolve(n.id, text);
                 }
             },

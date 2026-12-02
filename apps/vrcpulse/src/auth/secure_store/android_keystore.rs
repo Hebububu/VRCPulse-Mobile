@@ -139,6 +139,12 @@ fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), StoreError> {
 
 /// `<filesDir>/secure/<key>.bin`, creating the directory if needed.
 fn file_path(key: &str) -> Result<PathBuf, StoreError> {
+    let dir = files_dir()?.join("secure");
+    fs::create_dir_all(&dir).map_err(|e| failed("mkdir", e.kind()))?;
+    Ok(dir.join(format!("{key}.bin")))
+}
+
+pub(crate) fn files_dir() -> Result<PathBuf, StoreError> {
     let dir = with_env(|env, ctx| {
         jcall(env, |env| {
             let files = env.call_method(ctx, "getFilesDir", "()Ljava/io/File;", &[])?.l()?;
@@ -151,9 +157,7 @@ fn file_path(key: &str) -> Result<PathBuf, StoreError> {
         warn(&format!("files dir lookup failed: {f:?}"));
         f.into_store_error()
     })?;
-    let dir = PathBuf::from(dir).join("secure");
-    fs::create_dir_all(&dir).map_err(|e| failed("mkdir", e.kind()))?;
-    Ok(dir.join(format!("{key}.bin")))
+    Ok(PathBuf::from(dir))
 }
 
 fn encrypt(plain: &[u8]) -> Result<Vec<u8>, Fault> {

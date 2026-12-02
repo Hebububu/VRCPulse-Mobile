@@ -86,11 +86,20 @@ impl Friend {
     }
 }
 
-/// Parses one page. Entries that aren't objects with an `id` are skipped, so one odd
-/// record never hides the whole list.
-pub fn parse_friends_page(body: &Value) -> Option<Vec<Friend>> {
+#[derive(Debug, Clone, PartialEq)]
+pub struct FriendsPage {
+    pub friends: Vec<Friend>,
+    /// The wire count determines pagination, even when individual rows fail to decode.
+    pub raw_len: usize,
+}
+
+/// Parses a page, keeping valid entries when an individual row is malformed.
+pub fn parse_friends_page(body: &Value) -> Option<FriendsPage> {
     let items = body.as_array()?;
-    Some(items.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect())
+    Some(FriendsPage {
+        friends: items.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect(),
+        raw_len: items.len(),
+    })
 }
 
 #[cfg(test)]
@@ -136,6 +145,8 @@ mod tests {
             "garbage"
         ]);
         let page = parse_friends_page(&body).unwrap();
+        assert_eq!(page.raw_len, 6, "malformed rows still count toward pagination");
+        let page = page.friends;
         assert_eq!(page.len(), 4, "null fields default instead of dropping the friend");
 
         let alice = &page[0];

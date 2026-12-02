@@ -11,23 +11,23 @@ into `TODOS.md` at the right place in the build order.
 
 **Why it's interesting:** VRCX gets these only from the PC game log, so they are desktop-only there. VRCPulse could have them on a phone.
 
-**Needs:** Live updates (TODOS step 9), the local database (step 3) and the foreground service (step 26). Only counts while VRCPulse is running and you're in VRChat on some device.
+**Needs:** Live updates (TODOS step 10), the local database (step 3), the foreground service (step 28) and observation windows (D14). Only counts while VRCPulse is running and you're in VRChat on some device.
 
 ### Activity overlap
 
 **Idea:** Show when you and a friend are usually online at the same time, using your own online history from the websocket instead of VRCX's game log.
 
-**Needs:** The Activity tab (TODOS step 27).
+**Needs:** The Activity tab (TODOS step 29).
 
 ### Previous instances from the feed
 
 **Idea:** Rebuild a friend's "previous instances" list from recorded `friend-location` events (the per-friend feed) instead of the game log.
 
-**Needs:** Per-friend feed (TODOS step 25).
+**Needs:** Per-friend feed (TODOS step 26).
 
 ### What to do with the mock's desktop-only stats
 
-**Idea:** The mock profile (`views/user_detail.rs:92`, `:396-404`) shows "Play time", "Times joined together", "Time together" and "Show previous instances", which VRCX gets only from the game log. Either drop them when the mock page is retired (TODOS step 11) or replace them with the ideas above.
+**Idea:** The mock profile (`views/user_detail.rs:92`, `:396-404`) shows "Play time", "Times joined together", "Time together" and "Show previous instances", which VRCX gets only from the game log. Either drop them when the mock page is retired (TODOS step 12) or replace them with the ideas above.
 
 ## Platforms
 

@@ -1,10 +1,8 @@
 //! Light/dark theme. `System` follows the phone's setting through the CSS
 //! `prefers-color-scheme` media query; `Light`/`Dark` override it.
-//! The choice is stored in the webview's localStorage under `vrcpulse.theme`.
+//! Native builds store the choice in the engine; the web demo uses localStorage.
 
 use dioxus::prelude::*;
-
-const STORAGE_KEY: &str = "vrcpulse.theme";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ThemePref {
@@ -41,12 +39,19 @@ pub fn use_theme_provider() -> Signal<ThemePref> {
 
     // Load the saved preference once. Until it arrives, CSS follows the system setting.
     use_hook(move || {
+        let preference = crate::preferences::Preference::Theme;
+        let version = preference.version();
         spawn(async move {
+            let key = preference.browser_key();
             let mut ev = document::eval(&format!(
-                "let v = null; try {{ v = localStorage.getItem('{STORAGE_KEY}'); }} catch (e) {{}} dioxus.send(v || 'system');"
+                "let v = null; try {{ v = localStorage.getItem('{key}'); }} catch (e) {{}} dioxus.send(v || '');"
             ));
             if let Ok(saved) = ev.recv::<String>().await {
-                theme.set(ThemePref::parse(&saved));
+                let legacy = matches!(saved.as_str(), "light" | "dark" | "system").then_some(saved);
+                let saved = preference.load(legacy).await;
+                if preference.version() == version {
+                    theme.set(ThemePref::parse(saved.as_deref().unwrap_or_default()));
+                }
             }
         });
     });
@@ -64,8 +69,5 @@ pub fn use_theme_provider() -> Signal<ThemePref> {
 /// startup load can never overwrite a saved choice with the default.
 pub fn set_theme(mut theme: Signal<ThemePref>, pref: ThemePref) {
     theme.set(pref);
-    let value = pref.as_str();
-    document::eval(&format!(
-        "try {{ localStorage.setItem('{STORAGE_KEY}', '{value}'); }} catch (e) {{}}"
-    ));
+    crate::preferences::Preference::Theme.save(pref.as_str());
 }

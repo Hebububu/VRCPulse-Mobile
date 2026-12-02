@@ -32,8 +32,8 @@ pub async fn verify(_kind: TwoFactorKind, code: String) -> Result<(Profile, bool
     Ok((demo_profile("You"), true))
 }
 
-pub async fn friends_online() -> Result<FriendsLoad, FetchError> {
-    Ok(FriendsLoad { friends: live_friends::from_mock(mock::friends()), truncated: false })
+pub async fn friends_roster(_on_online: impl FnOnce(FriendsLoad)) -> Result<FriendsLoad, FetchError> {
+    Ok(FriendsLoad { friends: live_friends::from_mock(mock::friends()), offline_error: None, truncated: false })
 }
 
 /// Any mock user, with a sample full profile.

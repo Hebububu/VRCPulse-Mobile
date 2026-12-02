@@ -31,6 +31,8 @@ pub(crate) fn app_error(e: AuthError) -> AppError {
         AuthError::Store(StoreError::Failed(_)) => AppError::StoreFailed,
         AuthError::Network(_) => AppError::Network,
         AuthError::RateLimited => AppError::RateLimited,
+        AuthError::RetryAfter(seconds) => AppError::RetryAfter(seconds),
+        AuthError::SessionChanged => AppError::SessionChanged,
         AuthError::Server(m) => AppError::Server(m),
         AuthError::Unexpected => AppError::Unexpected,
         AuthError::NoSession => AppError::NoSession,
@@ -105,15 +107,34 @@ fn kind(method: &TwoFactorMethod) -> Option<TwoFactorKind> {
     }
 }
 
-/// Online friends (`GET auth/user/friends`, all pages).
-pub async fn friends_online() -> Result<FriendsLoad, FetchError> {
-    match run_raw(|s| async move { s.friends_online().await }).await {
-        Ok(Ok(online)) => {
-            log_payload_shapes(&online.friends);
-            Ok(FriendsLoad { friends: online.friends.into_iter().map(live_person).collect(), truncated: online.truncated })
+/// Online and offline pages from `GET auth/user/friends`.
+pub async fn friends_roster(on_online: impl FnOnce(FriendsLoad)) -> Result<FriendsLoad, FetchError> {
+    let session = session().map_err(FetchError::Other)?;
+    let (online_tx, online_rx) = futures_channel::oneshot::channel();
+    let load = global::spawn(async move {
+        session.friends_roster(|online| {
+            let friends = online.friends.iter().cloned().map(|friend| live_person(friend, false)).collect();
+            let _ = online_tx.send(FriendsLoad { friends, offline_error: None, truncated: online.truncated });
+        }).await
+    });
+    if let Ok(online) = online_rx.await {
+        on_online(online);
+    }
+    match load.await {
+        Ok(Ok(roster)) => {
+            log_payload_shapes(&roster.online);
+            let mut friends: Vec<_> = roster.online.into_iter().map(|friend| live_person(friend, false)).collect();
+            let offline_error = match roster.offline {
+                Ok(offline) => {
+                    friends.extend(offline.into_iter().map(|friend| live_person(friend, true)));
+                    None
+                }
+                Err(error) => Some(app_error(error)),
+            };
+            Ok(FriendsLoad { friends, offline_error, truncated: roster.truncated })
         }
         Ok(Err(e)) => Err(fetch_error(e)),
-        Err(e) => Err(FetchError::Other(e)),
+        Err(_) => Err(FetchError::Other(AppError::Internal)),
     }
 }
 
@@ -184,14 +205,15 @@ fn log_payload_shapes(friends: &[Friend]) {
     );
 }
 
-fn live_person(f: Friend) -> LivePerson {
+fn live_person(f: Friend, offline: bool) -> LivePerson {
     LivePerson {
-        place: LivePlace::from_location(f.location()),
+        place: if offline { LivePlace::Offline { last_seen: None } } else { LivePlace::from_location(f.location()) },
         thumb_url: f.thumb_url().map(str::to_string),
         platform: platform_label(&f.last_platform),
-        status: status(&f.status),
+        status: if offline { Status::Offline } else { status(&f.status) },
         trust: trust_rank(&f.tags),
         last_login: parse_timestamp(&f.last_login),
+        last_activity: parse_timestamp(&f.last_activity),
         id: f.id,
         display_name: f.display_name,
         status_description: f.status_description,
@@ -216,6 +238,7 @@ fn person_from_user(u: User) -> LivePerson {
         status: status(&u.status),
         trust: trust_rank(&u.tags),
         last_login: parse_timestamp(&u.last_login),
+        last_activity: profile.last_activity,
         id: u.id,
         display_name: u.display_name,
         status_description: u.status_description,

@@ -166,6 +166,7 @@ h1 { font-size: 28px; line-height: 34px; font-weight: 600; letter-spacing: -0.6p
     padding-bottom: var(--sp-1);
 }
 .section-title { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--fg-3); }
+.section-toggle { width: 100%; min-height: 44px; border: 0; background: transparent; cursor: pointer; text-align: start; }
 .section-note { font-size: 13px; line-height: 18px; color: var(--primary-fg); font-weight: 500; }
 
 .list { display: flex; flex-direction: column; }

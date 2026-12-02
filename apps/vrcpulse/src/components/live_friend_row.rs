@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::components::{Icon, IconName, RemoteImage};
-use crate::i18n::{place_label, render, tr};
+use crate::i18n::{now, place_label, render, time_since, tr};
 use crate::live_friends::{LivePerson, LivePlace};
 use crate::Route;
 
@@ -10,6 +10,13 @@ use crate::Route;
 pub fn PersonRow(person: LivePerson) -> Element {
     let subtitle = match (&person.place, person.status_description.as_str()) {
         (LivePlace::Offline { last_seen: Some(seen) }, _) => tr!("friends-last-seen", when: seen.clone()),
+        (LivePlace::Offline { last_seen: None }, _) => {
+            match (person.last_activity, person.last_login) {
+                (Some(activity), _) => tr!("friends-last-activity", when: render(&time_since(activity, now()))),
+                (None, Some(login)) => tr!("friends-last-login", when: render(&time_since(login, now()))),
+                (None, None) => tr!("friends-section-offline"),
+            }
+        }
         (place, "") => place_label(place).map(|m| render(&m)).unwrap_or_default(),
         (_, desc) => desc.to_string(),
     };

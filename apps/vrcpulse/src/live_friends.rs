@@ -25,8 +25,7 @@ pub enum LivePlace {
     Traveling,
     /// Active on the website or companion app, not in VRChat.
     Website,
-    /// Demo only: the live fetch asks for online friends.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // demo (web) only
+    /// An offline friend; the demo may supply a preformatted last-seen label.
     Offline { last_seen: Option<String> },
 }
 
@@ -101,6 +100,7 @@ pub struct LivePerson {
     pub pronouns: String,
     pub trust: TrustRank,
     pub last_login: Option<OffsetDateTime>,
+    pub last_activity: Option<OffsetDateTime>,
     pub detail: Detail,
 }
 
@@ -125,6 +125,8 @@ pub fn platform_label(raw: &str) -> String {
 #[derive(Clone, PartialEq, Debug)]
 pub struct FriendsLoad {
     pub friends: Vec<LivePerson>,
+    /// The online fetch succeeded, but new offline data is unavailable.
+    pub offline_error: Option<AppError>,
     /// The page cap was hit: the list may be incomplete.
     pub truncated: bool,
 }
@@ -236,6 +238,7 @@ pub fn mock_person(f: mock::Friend) -> LivePerson {
         pronouns: String::new(),
         trust: trust_from_mock(f.trust),
         last_login: vrc_protocol::parse_timestamp(f.last_login),
+        last_activity: None,
         detail: Detail::NotLoaded,
     }
 }
@@ -284,6 +287,7 @@ pub(crate) mod tests {
             pronouns: String::new(),
             trust: TrustRank::Visitor,
             last_login: None,
+            last_activity: None,
             detail: Detail::NotLoaded,
         }
     }

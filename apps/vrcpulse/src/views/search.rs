@@ -15,7 +15,7 @@ pub fn Search() -> Element {
         BackLink { label: "Friends", fallback: Route::Friends {} }
         header { class: "page-header", h1 { "Search" } }
         SearchBar { value: query, placeholder: "Search VRChat" }
-        TabStrip { items: vec!["Users", "Worlds", "Avatars", "Groups"], active: kind, fill: true }
+        TabStrip { items: vec![crate::i18n::tr!("tab-users"), crate::i18n::tr!("tab-worlds"), crate::i18n::tr!("tab-avatars"), crate::i18n::tr!("tab-groups")], active: kind, fill: true }
 
         if q.is_empty() {
             EmptyState {

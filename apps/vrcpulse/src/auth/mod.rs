@@ -14,7 +14,7 @@ pub mod backend;
 #[path = "native.rs"]
 pub mod backend;
 #[cfg(not(target_arch = "wasm32"))]
-mod secure_store;
+pub(crate) mod secure_store;
 
 /// The signed-in user as the UI needs it. Built from VRChat's current-user payload.
 #[derive(Clone, PartialEq, Debug)]
@@ -78,6 +78,8 @@ pub enum AppError {
     StoreFailed,
     Network,
     RateLimited,
+    RetryAfter(u64),
+    SessionChanged,
     /// VRChat's own message (English), shown after a translated prefix.
     Server(String),
     Unexpected,

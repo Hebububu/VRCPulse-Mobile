@@ -14,6 +14,9 @@ use vrc_engine::SecureStore;
 #[cfg(target_os = "android")]
 mod android_keystore;
 
+#[cfg(target_os = "android")]
+pub(crate) use android_keystore::files_dir;
+
 pub fn platform_store() -> Arc<dyn SecureStore> {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     {

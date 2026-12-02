@@ -29,42 +29,43 @@ pub fn BottomSheet(open: Signal<bool>, title: String, children: Element) -> Elem
 /// One choice in an `ActionSheet`.
 #[derive(Clone, PartialEq, Debug)]
 pub struct SheetAction {
+    pub id: String,
     pub label: String,
     pub danger: bool,
 }
 
 impl SheetAction {
-    pub fn new(label: impl Into<String>) -> Self {
-        Self { label: label.into(), danger: false }
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self { id: id.into(), label: label.into(), danger: false }
     }
 
-    pub fn danger(label: impl Into<String>) -> Self {
-        Self { label: label.into(), danger: true }
+    pub fn danger(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self { danger: true, ..Self::new(id, label) }
     }
 }
 
 /// A menu of actions in a bottom sheet (the mobile form of VRCX's "…" dropdowns).
-/// `onpick` gets the chosen label after the sheet closes.
+/// `onpick` gets the selected action after the sheet closes. Dispatch on its ID.
 #[component]
 pub fn ActionSheet(
     open: Signal<bool>,
     title: String,
     actions: Vec<SheetAction>,
-    onpick: EventHandler<String>,
+    onpick: EventHandler<SheetAction>,
 ) -> Element {
     let mut open = open;
     rsx! {
         BottomSheet { open, title,
             div { class: "list",
                 {actions.into_iter().map(|a| {
-                    let label = a.label.clone();
+                    let action = a.clone();
                     rsx! {
                         button {
-                            key: "{a.label}",
+                            key: "{a.id}",
                             class: if a.danger { "row action danger" } else { "row action" },
                             onclick: move |_| {
                                 open.set(false);
-                                onpick.call(label.clone());
+                                onpick.call(action.clone());
                             },
                             span { class: "row-main", "{a.label}" }
                         }

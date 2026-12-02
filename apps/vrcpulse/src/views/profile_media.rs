@@ -1,4 +1,5 @@
 use dioxus::prelude::*;
+use crate::i18n::tr;
 
 use crate::components::{BackLink, ChoiceRow, MediaTile, Section, TabStrip, Toast};
 use crate::me_state::{use_me, Background};
@@ -39,7 +40,7 @@ pub fn ProfileMedia() -> Element {
     };
     let preview = draft_bg.css();
     let state = me();
-    let mut say = move |msg: &str| toast.set(Some(msg.to_string()));
+    let mut say = move |msg: String| toast.set(Some(msg));
 
     rsx! {
         BackLink { label: "Me", fallback: Route::Me {} }
@@ -49,7 +50,7 @@ pub fn ProfileMedia() -> Element {
             p { class: "notice", "Icons, banners, and backgrounds need VRC+." }
         }
 
-        TabStrip { items: vec!["Icon", "Banner", "Background"], active: tab, fill: true }
+        TabStrip { items: vec![crate::i18n::tr!("tab-icon"), crate::i18n::tr!("tab-banner"), crate::i18n::tr!("tab-background")], active: tab, fill: true }
 
         {match tab() {
             0 => rsx! {
@@ -70,7 +71,7 @@ pub fn ProfileMedia() -> Element {
                         }
                     }
                 }
-                button { class: "btn block", onclick: move |_| say("Upload isn't connected yet"), "Upload an icon" }
+                button { class: "btn block", onclick: move |_| say(tr!("toast-upload-unavailable")), "Upload an icon" }
                 p { class: "hint", "Square image, at least 256 × 256." }
             },
             1 => rsx! {
@@ -93,7 +94,7 @@ pub fn ProfileMedia() -> Element {
                         }
                     }
                 }
-                button { class: "btn block", onclick: move |_| say("Upload isn't connected yet"), "Upload a banner" }
+                button { class: "btn block", onclick: move |_| say(tr!("toast-upload-unavailable")), "Upload a banner" }
                 p { class: "hint", "Wide image, 16:9 works best." }
             },
             _ => rsx! {
@@ -129,7 +130,7 @@ pub fn ProfileMedia() -> Element {
                     class: "btn primary block",
                     onclick: move |_| {
                         me.write().background = draft_bg.clone();
-                        say("Background saved on this device");
+                        say(tr!("toast-background-saved"));
                     },
                     "Apply background"
                 }

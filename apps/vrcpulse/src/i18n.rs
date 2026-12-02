@@ -3,8 +3,8 @@
 //! dioxus-i18n's `I18n` is the only owner of the current language. `AppLocale` is a
 //! plain value type. Startup applies the saved choice (or the device language) without
 //! saving; only the Settings row calls `set_locale`, which also saves, so startup can
-//! never overwrite a saved choice. The choice lives in localStorage under
-//! `vrcpulse.locale`, next to the theme.
+//! never overwrite a saved choice. Native builds store the choice in the engine;
+//! the browser demo keeps it in localStorage alongside the theme.
 //!
 //! All translation goes through `translate`: views use `tr!("key", name: value)` and
 //! mappers return a `Msg` that views pass to `render`. A key missing from Korean or
@@ -22,8 +22,6 @@ use crate::auth::{AppError, LoginError, Notice, TwoFactorKind};
 use crate::live_friends::{LivePlace, LiveWorld};
 use crate::mock::Status;
 use crate::theme::ThemePref;
-
-const STORAGE_KEY: &str = "vrcpulse.locale";
 
 pub const EN_FTL: &str = include_str!("../locales/en.ftl");
 pub const KO_FTL: &str = include_str!("../locales/ko.ftl");
@@ -102,14 +100,20 @@ pub fn use_i18n_provider() {
 
     // Load the saved choice once; until it arrives the first frame is English.
     use_hook(move || {
+        let preference = crate::preferences::Preference::Language;
+        let version = preference.version();
         spawn(async move {
+            let key = preference.browser_key();
             let mut ev = document::eval(&format!(
-                "let v = null; try {{ v = localStorage.getItem('{STORAGE_KEY}'); }} catch (e) {{}} \
+                "let v = null; try {{ v = localStorage.getItem('{key}'); }} catch (e) {{}} \
                  dioxus.send([v || '', navigator.language || '']);"
             ));
             if let Ok((saved, device)) = ev.recv::<(String, String)>().await {
-                let saved = Some(saved.as_str()).filter(|s| !s.is_empty());
-                i18n.set_language(detect(saved, &device).langid());
+                let legacy = AppLocale::parse(&saved).map(|_| saved);
+                let saved = preference.load(legacy).await;
+                if preference.version() == version {
+                    i18n.set_language(detect(saved.as_deref(), &device).langid());
+                }
             }
         });
     });
@@ -128,8 +132,7 @@ pub fn current_locale() -> AppLocale {
 /// Switches the language and saves the choice. Call from the Settings row only.
 pub fn set_locale(locale: AppLocale) {
     i18n().set_language(locale.langid());
-    let code = locale.as_str();
-    document::eval(&format!("try {{ localStorage.setItem('{STORAGE_KEY}', '{code}'); }} catch (e) {{}}"));
+    crate::preferences::Preference::Language.save(locale.as_str());
 }
 
 /// The one function that turns a key into text.
@@ -209,6 +212,8 @@ pub fn app_error_message(e: &AppError) -> Msg {
         AppError::StoreFailed => Msg::new("error-store-failed"),
         AppError::Network => Msg::new("error-network"),
         AppError::RateLimited => Msg::new("error-rate-limited"),
+        AppError::RetryAfter(seconds) => Msg::new("error-retry-after").arg("n", *seconds as f64),
+        AppError::SessionChanged => Msg::new("error-session-changed"),
         AppError::Server(m) => Msg::new("error-server").arg("message", m.clone()),
         AppError::Unexpected => Msg::new("error-unexpected"),
         AppError::NoSession => Msg::new("error-no-session"),

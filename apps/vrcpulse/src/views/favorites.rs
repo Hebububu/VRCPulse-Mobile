@@ -1,4 +1,5 @@
 use dioxus::prelude::*;
+use crate::i18n::tr;
 
 use crate::components::{ActionSheet, BackLink, EmptyState, SheetAction, TabStrip, Thumb, Toast};
 use crate::mock::{self, FavKind};
@@ -8,6 +9,7 @@ const KINDS: [FavKind; 3] = [FavKind::Friends, FavKind::Worlds, FavKind::Avatars
 
 #[derive(Clone, PartialEq)]
 struct FavGroup {
+    id: &'static str,
     kind: FavKind,
     name: String,
     items: Vec<&'static str>,
@@ -24,7 +26,7 @@ pub fn Favorites() -> Element {
     let mut groups = use_signal(|| {
         mock::favorite_groups()
             .into_iter()
-            .map(|g| FavGroup { kind: g.kind, name: g.name.to_string(), items: g.items.to_vec(), limit: g.limit })
+            .map(|g| FavGroup { id: g.id, kind: g.kind, name: g.name.to_string(), items: g.items.to_vec(), limit: g.limit })
             .collect::<Vec<_>>()
     });
     let mut moving = use_signal(|| None::<(usize, &'static str)>);
@@ -33,7 +35,7 @@ pub fn Favorites() -> Element {
     let kind = KINDS[tab()];
     let shown: Vec<(usize, FavGroup)> = groups().into_iter().enumerate().filter(|(_, g)| g.kind == kind).collect();
     let targets: Vec<SheetAction> = match moving() {
-        Some((from, _)) => shown.iter().filter(|(i, _)| *i != from).map(|(_, g)| SheetAction::new(g.name.clone())).collect(),
+        Some((from, _)) => shown.iter().filter(|(i, _)| *i != from).map(|(_, g)| SheetAction::new(g.id, g.name.clone())).collect(),
         None => vec![],
     };
 
@@ -43,7 +45,7 @@ pub fn Favorites() -> Element {
             h1 { "Favorites" }
             button { class: "link-btn", onclick: move |_| editing.toggle(), if editing() { "Done" } else { "Edit" } }
         }
-        TabStrip { items: vec!["Friends", "Worlds", "Avatars"], active: tab, fill: true }
+        TabStrip { items: vec![crate::i18n::tr!("tab-friends"), crate::i18n::tr!("tab-worlds"), crate::i18n::tr!("tab-avatars")], active: tab, fill: true }
 
         for (gi, g) in shown {
             section { key: "{gi}", class: "section",
@@ -70,7 +72,7 @@ pub fn Favorites() -> Element {
                                         class: "link-btn danger",
                                         onclick: move |_| {
                                             groups.write()[gi].items.retain(|x| *x != id);
-                                            toast.set(Some(format!("Removed {title} (not connected yet)")));
+                                            toast.set(Some(tr!("toast-demo-action", action: tr!("toast-removed", name: title.clone()))));
                                         },
                                         "Remove"
                                     }
@@ -89,15 +91,15 @@ pub fn Favorites() -> Element {
             open: move_open,
             title: "Move to",
             actions: targets,
-            onpick: move |name: String| {
+            onpick: move |action: SheetAction| {
                 if let Some((from, id)) = moving() {
                     let mut list = groups.write();
-                    if let Some(to) = list.iter().position(|g| g.kind == kind && g.name == name) {
+                    if let Some(to) = list.iter().position(|g| g.kind == kind && g.id == action.id) {
                         list[from].items.retain(|x| *x != id);
                         list[to].items.push(id);
                     }
                     drop(list);
-                    toast.set(Some(format!("Moved to {name} (not connected yet)")));
+                    toast.set(Some(tr!("toast-demo-action", action: tr!("toast-moved-to", name: action.label))));
                 }
                 moving.set(None);
             },

@@ -8,6 +8,10 @@ pub enum ClientError {
     /// 429 after the retry budget was spent.
     #[error("rate limited by VRChat")]
     RateLimited,
+    #[error("rate limited by VRChat; retry after {0} seconds")]
+    RetryAfter(u64),
+    #[error("the VRChat session changed while the request was in flight")]
+    SessionChanged,
     /// No response (offline, DNS, TLS, timeout).
     #[error("network error: {0}")]
     Network(String),

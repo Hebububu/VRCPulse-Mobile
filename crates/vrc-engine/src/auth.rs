@@ -61,6 +61,10 @@ pub enum AuthError {
     Network(String),
     #[error("rate limited")]
     RateLimited,
+    #[error("rate limited by VRChat; retry after {0} seconds")]
+    RetryAfter(u64),
+    #[error("the VRChat session changed while the request was in flight")]
+    SessionChanged,
     /// A message from VRChat (or the HTTP status reason when it sent none).
     #[error("{0}")]
     Server(String),
@@ -78,6 +82,8 @@ impl AuthError {
         match e {
             ClientError::AuthFailure(_) => Self::SessionExpired,
             ClientError::RateLimited => Self::RateLimited,
+            ClientError::RetryAfter(seconds) => Self::RetryAfter(seconds),
+            ClientError::SessionChanged => Self::SessionChanged,
             ClientError::Network(m) => Self::Network(m),
             ClientError::Api { message, .. } => Self::Server(message),
             // Parser text can quote payload values; keep it off the screen.

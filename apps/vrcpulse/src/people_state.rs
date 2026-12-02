@@ -1,4 +1,4 @@
-//! Everyone the app knows about, keyed by id, plus the online-friends order for the
+//! Everyone the app knows about, keyed by id, plus the roster order for the
 //! Friends tab (eng review D1: one owner for people data). Owned by the app root, so
 //! switching tabs keeps the list and a fetch in flight still lands.
 
@@ -9,7 +9,7 @@ use dioxus::prelude::*;
 
 use crate::auth::{backend, AppError, Auth};
 use crate::i18n;
-use crate::live_friends::{Detail, FetchError, FriendsLoad, LivePerson};
+use crate::live_friends::{Detail, FetchError, FriendsLoad, LivePerson, LivePlace};
 use crate::worlds_state::WorldsStore;
 
 /// A cached profile detail is refreshed in the background when opened after this long.
@@ -18,10 +18,11 @@ const DETAIL_STALE_SECS: i64 = 10 * 60;
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct PeopleState {
     pub people: HashMap<String, LivePerson>,
-    /// Online friends in fetch order. `None` until the first successful fetch.
-    pub online: Option<Vec<String>>,
+    /// Friends in fetch order. `None` until the first successful fetch.
+    pub roster: Option<Vec<String>>,
     /// Last fetch failed; the previous list (if any) stays on screen.
     pub error: Option<AppError>,
+    pub offline_error: Option<AppError>,
     /// The page cap was hit and the list may be incomplete.
     pub truncated: bool,
     /// Ids VRChat says don't exist (404), so the profile shows "not found".
@@ -41,18 +42,38 @@ pub enum LoadEffect {
 /// Applies one friends fetch to the state (eng review D9). `started_for` is the account
 /// the fetch began for; `signed_in` and `owner` are the current account and the account
 /// the state belongs to. A result that no longer matches both is dropped.
-pub fn apply_friends_load(
+#[cfg(test)]
+fn apply_friends_load(
     state: &mut PeopleState,
     result: Result<FriendsLoad, FetchError>,
     started_for: &str,
     signed_in: Option<&str>,
     owner: Option<&str>,
 ) -> LoadEffect {
+    apply_roster_stage(state, result, started_for, signed_in, owner, false)
+}
+
+fn apply_roster_stage(
+    state: &mut PeopleState,
+    result: Result<FriendsLoad, FetchError>,
+    started_for: &str,
+    signed_in: Option<&str>,
+    owner: Option<&str>,
+    offline_pending: bool,
+) -> LoadEffect {
     if signed_in != Some(started_for) || owner != Some(started_for) {
         return LoadEffect::Ignored;
     }
     match result {
         Ok(load) => {
+            let previous_offline = state.roster.iter().flatten().filter(|id| {
+                state.people.get(*id).is_some_and(|person| matches!(person.place, LivePlace::Offline { .. }))
+            });
+            let previous_offline: Vec<_> = if offline_pending || load.offline_error.is_some() {
+                previous_offline.cloned().collect()
+            } else {
+                Vec::new()
+            };
             let mut order = Vec::with_capacity(load.friends.len());
             for mut person in load.friends {
                 order.push(person.id.clone());
@@ -61,9 +82,13 @@ pub fn apply_friends_load(
                 }
                 state.people.insert(person.id.clone(), person);
             }
-            state.online = Some(order);
+            order.extend(previous_offline.into_iter().filter(|id| {
+                state.people.get(id).is_some_and(|person| matches!(person.place, LivePlace::Offline { .. }))
+            }));
+            state.roster = Some(order);
             state.truncated = load.truncated;
             state.error = None;
+            state.offline_error = load.offline_error;
             LoadEffect::Applied
         }
         Err(FetchError::Expired) => {
@@ -112,7 +137,7 @@ impl PeopleStore {
     pub fn ensure_loaded(self, auth: Auth) {
         self.sync_owner(auth);
         let state = self.state.peek();
-        let idle = state.online.is_none() && state.error.is_none();
+        let idle = state.roster.is_none() && state.error.is_none();
         drop(state);
         if idle {
             self.refresh(auth, false);
@@ -132,28 +157,30 @@ impl PeopleStore {
         let worlds = self.worlds;
         loading.set(true);
         spawn_forever(async move {
-            let result = backend::friends_online().await;
-            loading.set(false);
-            let current = signed_in_id(auth);
-            let effect = apply_friends_load(
-                &mut state.write(),
-                result,
-                &started_for,
-                current.as_deref(),
-                owner.peek().as_deref(),
-            );
-            match effect {
-                LoadEffect::Applied => {
-                    let ids: Vec<String> = {
-                        let s = state.peek();
-                        let order = s.online.as_deref().unwrap_or_default();
-                        order.iter().filter_map(|id| s.people.get(id)?.place.world_id().map(str::to_string)).collect()
-                    };
-                    worlds.request(auth, ids, manual);
+            let mut online_published = false;
+            let mut apply = |result, offline_pending| {
+                let current = signed_in_id(auth);
+                let effect = apply_roster_stage(
+                    &mut state.write(), result, &started_for,
+                    current.as_deref(), owner.peek().as_deref(), offline_pending,
+                );
+                match effect {
+                    LoadEffect::Applied => {
+                        let ids: Vec<String> = {
+                            let s = state.peek();
+                            let order = s.roster.as_deref().unwrap_or_default();
+                            order.iter().filter_map(|id| s.people.get(id)?.place.world_id().map(str::to_string)).collect()
+                        };
+                        worlds.request(auth, ids, manual && !online_published);
+                        online_published |= offline_pending;
+                    }
+                    LoadEffect::SessionExpired => auth.session_expired(),
+                    LoadEffect::Ignored => {}
                 }
-                LoadEffect::SessionExpired => auth.session_expired(),
-                LoadEffect::Ignored => {}
-            }
+            };
+            let result = backend::friends_roster(|online| apply(Ok(online), true)).await;
+            loading.set(false);
+            apply(result, false);
         });
     }
 
@@ -240,11 +267,11 @@ pub fn use_people() -> PeopleStore {
 mod tests {
     use super::*;
     use crate::live_friends::tests::{inst, person};
-    use crate::live_friends::{FullProfile, LivePlace};
+    use crate::live_friends::FullProfile;
     use vrc_protocol::OffsetDateTime;
 
     fn load(people: Vec<LivePerson>, truncated: bool) -> Result<FriendsLoad, FetchError> {
-        Ok(FriendsLoad { friends: people, truncated })
+        Ok(FriendsLoad { friends: people, offline_error: None, truncated })
     }
 
     fn ready() -> Detail {
@@ -259,7 +286,7 @@ mod tests {
         let mut s = PeopleState { error: Some(AppError::Network), ..Default::default() };
         let e = apply_friends_load(&mut s, load(vec![person("a", "A", LivePlace::Website), person("b", "B", inst("w:1"))], true), "me", Some("me"), Some("me"));
         assert_eq!(e, LoadEffect::Applied);
-        assert_eq!(s.online.as_deref(), Some(&["a".to_string(), "b".to_string()][..]));
+        assert_eq!(s.roster.as_deref(), Some(&["a".to_string(), "b".to_string()][..]));
         assert!(s.truncated);
         assert_eq!(s.error, None);
     }
@@ -283,7 +310,54 @@ mod tests {
         let e = apply_friends_load(&mut s, Err(FetchError::Other(AppError::RateLimited)), "me", Some("me"), Some("me"));
         assert_eq!(e, LoadEffect::Applied);
         assert_eq!(s.error, Some(AppError::RateLimited));
-        assert_eq!(s.online.as_ref().map(Vec::len), Some(1));
+        assert_eq!(s.roster.as_ref().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn an_offline_failure_keeps_cached_offline_friends_but_updates_online_presence() {
+        let mut state = PeopleState::default();
+        let offline = LivePlace::Offline { last_seen: None };
+        apply_friends_load(
+            &mut state,
+            load(vec![person("a", "A", offline.clone()), person("b", "B", offline)], false),
+            "me",
+            Some("me"),
+            Some("me"),
+        );
+
+        apply_friends_load(
+            &mut state,
+            Ok(FriendsLoad {
+                friends: vec![person("b", "B", LivePlace::Website)],
+                offline_error: Some(AppError::Network),
+                truncated: false,
+            }),
+            "me",
+            Some("me"),
+            Some("me"),
+        );
+        assert_eq!(state.roster.unwrap(), ["b", "a"]);
+        assert_eq!(state.people["b"].place, LivePlace::Website);
+        assert_eq!(state.offline_error, Some(AppError::Network));
+    }
+
+    #[test]
+    fn online_stage_updates_the_list_without_dropping_cached_offline_friends() {
+        let mut state = PeopleState::default();
+        apply_friends_load(
+            &mut state,
+            load(vec![person("a", "A", LivePlace::Offline { last_seen: None })], false),
+            "me", Some("me"), Some("me"),
+        );
+
+        let effect = apply_roster_stage(
+            &mut state,
+            load(vec![person("b", "B", LivePlace::Website)], false),
+            "me", Some("me"), Some("me"), true,
+        );
+        assert_eq!(effect, LoadEffect::Applied);
+        assert_eq!(state.roster.as_deref().unwrap(), ["b", "a"]);
+        assert!(state.offline_error.is_none());
     }
 
     #[test]

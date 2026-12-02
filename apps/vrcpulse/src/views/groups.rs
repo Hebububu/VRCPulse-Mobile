@@ -1,6 +1,7 @@
 //! My groups (memberships, invites, requests, blocks) and the group detail page.
 
 use dioxus::prelude::*;
+use crate::i18n::tr;
 
 use crate::components::{
     ActionSheet, BackLink, BottomSheet, CheckRow, ConfirmSheet, EmptyState, EntityHeader, EntityRow, FriendRow,
@@ -29,7 +30,7 @@ pub fn MyGroups() -> Element {
         if let Some(g) = groups.write().iter_mut().find(|g| g.id == id) {
             g.membership = m;
         }
-        toast.set(Some(format!("{msg} (not connected yet)")));
+        toast.set(Some(tr!("toast-demo-action", action: msg)));
     };
 
     rsx! {
@@ -49,8 +50,8 @@ pub fn MyGroups() -> Element {
                             div { class: "row-title", "{g.name}" }
                             div { class: "row-sub", "{g.members} members" }
                         }
-                        button { class: "btn small primary", onclick: move |_| set_membership(g.id, Membership::Member, format!("Joined {}", g.name)), "Accept" }
-                        button { class: "btn small", onclick: move |_| set_membership(g.id, Membership::None, "Invite declined".into()), "Decline" }
+                        button { class: "btn small primary", onclick: move |_| set_membership(g.id, Membership::Member, tr!("toast-joined", name: g.name)), "Accept" }
+                        button { class: "btn small", onclick: move |_| set_membership(g.id, Membership::None, tr!("toast-declined")), "Decline" }
                     }
                 }
             }
@@ -79,7 +80,7 @@ pub fn MyGroups() -> Element {
                             div { class: "row-title", "{g.name}" }
                             div { class: "row-sub", "Request sent" }
                         }
-                        button { class: "btn small", onclick: move |_| set_membership(g.id, Membership::None, "Request canceled".into()), "Cancel" }
+                        button { class: "btn small", onclick: move |_| set_membership(g.id, Membership::None, tr!("toast-request-canceled")), "Cancel" }
                     }
                 }
             }
@@ -90,7 +91,7 @@ pub fn MyGroups() -> Element {
                     div { key: "{g.id}", class: "row static",
                         Thumb { label: g.initials() }
                         div { class: "row-main", div { class: "row-title", "{g.name}" } }
-                        button { class: "btn small", onclick: move |_| set_membership(g.id, Membership::None, format!("Unblocked {}", g.name)), "Unblock" }
+                        button { class: "btn small", onclick: move |_| set_membership(g.id, Membership::None, tr!("toast-unblocked", name: g.name)), "Unblock" }
                     }
                 }
             }
@@ -164,7 +165,7 @@ fn GroupPage(id: String) -> Element {
     };
 
     let gname = g.name;
-    let mut say = move |msg: String| toast.set(Some(format!("{msg} (not connected yet)")));
+    let mut say = move |msg: String| toast.set(Some(tr!("toast-demo-action", action: msg)));
     let m = membership();
     let is_owner = m == Membership::Owner;
     let is_member = matches!(m, Membership::Owner | Membership::Member);
@@ -174,20 +175,20 @@ fn GroupPage(id: String) -> Element {
         badges.push(g.role.to_string());
     }
 
-    let mut actions = vec![SheetAction::new("Share link")];
+    let mut actions = vec![SheetAction::new("share", "Share link")];
     if is_member {
-        actions.push(SheetAction::new("Invite friends"));
-        actions.push(SheetAction::new(if visible() { "Hide from my profile" } else { "Show on my profile" }));
+        actions.push(SheetAction::new("invite", "Invite friends"));
+        actions.push(SheetAction::new("toggle-visible", if visible() { "Hide from my profile" } else { "Show on my profile" }));
     }
     if is_owner {
-        actions.push(SheetAction::new("Edit group profile"));
-        actions.push(SheetAction::new("Change icon or banner"));
+        actions.push(SheetAction::new("edit", "Edit group profile"));
+        actions.push(SheetAction::new("media", "Change icon or banner"));
     }
     if m == Membership::Member {
-        actions.push(SheetAction::danger("Leave group"));
+        actions.push(SheetAction::danger("leave", "Leave group"));
     }
     if !is_member && m != Membership::Blocked {
-        actions.push(SheetAction::danger("Block group"));
+        actions.push(SheetAction::danger("block", "Block group"));
     }
 
     let friends: Vec<_> = mock::friends().into_iter().filter(|f| !g.member_ids.contains(&f.id)).collect();
@@ -213,23 +214,29 @@ fn GroupPage(id: String) -> Element {
                     button { class: "btn primary", onclick: move |_| invite_open.set(true), "Invite friends" }
                 },
                 Membership::Invited => rsx! {
-                    button { class: "btn primary", onclick: move |_| { membership.set(Membership::Member); say(format!("Joined {gname}")); }, "Accept invite" }
-                    button { class: "btn", onclick: move |_| { membership.set(Membership::None); say("Invite declined".into()); }, "Decline" }
+                    button { class: "btn primary", onclick: move |_| { membership.set(Membership::Member); say(tr!("toast-joined", name: gname)); }, "Accept invite" }
+                    button { class: "btn", onclick: move |_| { membership.set(Membership::None); say(tr!("toast-declined")); }, "Decline" }
                 },
                 Membership::Pending => rsx! {
-                    button { class: "btn", onclick: move |_| { membership.set(Membership::None); say("Request canceled".into()); }, "Cancel join request" }
+                    button { class: "btn", onclick: move |_| { membership.set(Membership::None); say(tr!("toast-request-canceled")); }, "Cancel join request" }
                 },
                 Membership::Blocked => rsx! {
-                    button { class: "btn", onclick: move |_| { membership.set(Membership::None); say(format!("Unblocked {gname}")); }, "Unblock" }
+                    button { class: "btn", onclick: move |_| { membership.set(Membership::None); say(tr!("toast-unblocked", name: gname)); }, "Unblock" }
                 },
                 Membership::None => rsx! {
-                    button { class: "btn primary", onclick: move |_| { membership.set(Membership::Pending); say("Join request sent".into()); }, "Join group" }
+                    button { class: "btn primary", onclick: move |_| { membership.set(Membership::Pending); say(tr!("toast-request-sent")); }, "Join group" }
                 },
             }}
             button { class: "btn more", "aria-label": "More actions", onclick: move |_| more_open.set(true), "•••" }
         }
 
-        TabStrip { items: vec!["Overview", "Posts", "Events", "Members", "Instances", "Photos"], active: tab }
+        TabStrip {
+            items: vec![
+                crate::i18n::tr!("tab-overview"), crate::i18n::tr!("tab-posts"), crate::i18n::tr!("tab-events"),
+                crate::i18n::tr!("tab-members"), crate::i18n::tr!("tab-instances"), crate::i18n::tr!("tab-photos"),
+            ],
+            active: tab,
+        }
 
         {match tab() {
             0 => rsx! {
@@ -330,17 +337,17 @@ fn GroupPage(id: String) -> Element {
             open: more_open,
             title: gname,
             actions,
-            onpick: move |label: String| match label.as_str() {
-                "Invite friends" => invite_open.set(true),
-                "Hide from my profile" | "Show on my profile" => {
+            onpick: move |action: SheetAction| match action.id.as_str() {
+                "invite" => invite_open.set(true),
+                "toggle-visible" => {
                     let mut v = visible;
                     v.toggle();
-                    say(label.clone());
+                    say(if v() { tr!("toast-group-shown") } else { tr!("toast-group-hidden") });
                 }
-                "Edit group profile" => edit_open.set(true),
-                "Leave group" => leave_open.set(true),
-                "Block group" => { membership.set(Membership::Blocked); say(format!("Blocked {gname}")); }
-                _ => say(label),
+                "edit" => edit_open.set(true),
+                "leave" => leave_open.set(true),
+                "block" => { membership.set(Membership::Blocked); say(tr!("toast-blocked", name: gname)); }
+                _ => say(tr!("toast-demo-preview")),
             },
         }
         ConfirmSheet {
@@ -349,7 +356,7 @@ fn GroupPage(id: String) -> Element {
             message: "You'll need a new invite or approval to rejoin.",
             confirm_label: "Leave",
             danger: true,
-            onconfirm: move |_| { membership.set(Membership::None); say(format!("Left {gname}")); },
+            onconfirm: move |_| { membership.set(Membership::None); say(tr!("toast-group-left", name: gname)); },
         }
         BottomSheet { open: invite_open, title: "Invite friends to {gname}",
             div { class: "list",
@@ -376,7 +383,7 @@ fn GroupPage(id: String) -> Element {
                     let n = invitees.read().len();
                     invitees.write().clear();
                     invite_open.set(false);
-                    say(format!("Invited {n} to {gname}"));
+                    say(tr!("toast-group-invites", n: n, name: gname));
                 },
                 "Send invites"
             }
@@ -401,7 +408,7 @@ fn GroupPage(id: String) -> Element {
                     post_title.set(String::new());
                     post_body.set(String::new());
                     post_open.set(false);
-                    say("Posted".into());
+                    say(tr!("toast-posted"));
                 },
                 "Post"
             }
@@ -425,7 +432,7 @@ fn GroupPage(id: String) -> Element {
                     event_title.set(String::new());
                     event_when.set(String::new());
                     event_open.set(false);
-                    say("Event created".into());
+                    say(tr!("toast-event-created"));
                 },
                 "Create event"
             }
@@ -440,7 +447,7 @@ fn GroupPage(id: String) -> Element {
                     span { "Rules" }
                     textarea { rows: "3", value: "{rules}", oninput: move |e| rules.set(e.value()) }
                 }
-                button { class: "btn primary block", onclick: move |_| { edit_open.set(false); say("Saved".into()); }, "Save" }
+                button { class: "btn primary block", onclick: move |_| { edit_open.set(false); say(tr!("toast-saved")); }, "Save" }
             }
         }
         Toast { msg: toast }

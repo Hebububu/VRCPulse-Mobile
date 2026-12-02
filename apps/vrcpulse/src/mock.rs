@@ -597,7 +597,14 @@ pub fn world(id: &str) -> Option<WorldInfo> {
 
 /// The signed-in user's home world.
 pub const HOME_WORLD: &str = "wrld_garden";
-pub const INSTANCE_ACCESS: [&str; 6] = ["Public", "Friends+", "Friends", "Invite+", "Invite", "Group"];
+pub const INSTANCE_ACCESS: [vrc_protocol::Access; 6] = [
+    vrc_protocol::Access::Public,
+    vrc_protocol::Access::FriendsPlus,
+    vrc_protocol::Access::Friends,
+    vrc_protocol::Access::InvitePlus,
+    vrc_protocol::Access::Invite,
+    vrc_protocol::Access::Group,
+];
 pub const REGIONS: [&str; 4] = ["US West", "US East", "Europe", "Japan"];
 
 // ---------------------------------------------------------------------------
@@ -775,6 +782,7 @@ pub enum FavKind {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct FavoriteGroup {
+    pub id: &'static str,
     pub kind: FavKind,
     pub name: &'static str,
     pub items: &'static [&'static str],
@@ -783,12 +791,12 @@ pub struct FavoriteGroup {
 
 pub fn favorite_groups() -> Vec<FavoriteGroup> {
     vec![
-        FavoriteGroup { kind: FavKind::Friends, name: "Close friends", items: &["usr_alice", "usr_bob"], limit: 150 },
-        FavoriteGroup { kind: FavKind::Friends, name: "Creators", items: &["usr_fumi"], limit: 150 },
-        FavoriteGroup { kind: FavKind::Friends, name: "Group 3", items: &[], limit: 150 },
-        FavoriteGroup { kind: FavKind::Worlds, name: "Hangouts", items: &["wrld_sunset", "wrld_blackcat"], limit: 100 },
-        FavoriteGroup { kind: FavKind::Worlds, name: "Photo spots", items: &["wrld_garden"], limit: 100 },
-        FavoriteGroup { kind: FavKind::Avatars, name: "Daily", items: &["avtr_fox", "avtr_cat"], limit: 50 },
+        FavoriteGroup { id: "friend-1", kind: FavKind::Friends, name: "Close friends", items: &["usr_alice", "usr_bob"], limit: 150 },
+        FavoriteGroup { id: "friend-2", kind: FavKind::Friends, name: "Creators", items: &["usr_fumi"], limit: 150 },
+        FavoriteGroup { id: "friend-3", kind: FavKind::Friends, name: "Group 3", items: &[], limit: 150 },
+        FavoriteGroup { id: "world-1", kind: FavKind::Worlds, name: "Hangouts", items: &["wrld_sunset", "wrld_blackcat"], limit: 100 },
+        FavoriteGroup { id: "world-2", kind: FavKind::Worlds, name: "Photo spots", items: &["wrld_garden"], limit: 100 },
+        FavoriteGroup { id: "avatar-1", kind: FavKind::Avatars, name: "Daily", items: &["avtr_fox", "avtr_cat"], limit: 50 },
     ]
 }
 
@@ -799,18 +807,42 @@ pub fn favorite_groups() -> Vec<FavoriteGroup> {
 #[derive(Clone, PartialEq, Debug)]
 pub struct ModerationEntry {
     pub user: &'static str,
-    pub kind: &'static str,
+    pub kind: ModerationKind,
     pub since: &'static str,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ModerationKind {
+    Blocked,
+    Muted,
+    AvatarHidden,
+    AvatarShown,
+    InteractionOff,
+    ChatboxHidden,
+}
+
+impl ModerationKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Blocked => "Blocked",
+            Self::Muted => "Muted",
+            Self::AvatarHidden => "Avatar hidden",
+            Self::AvatarShown => "Avatar always shown",
+            Self::InteractionOff => "Avatar interaction off",
+            Self::ChatboxHidden => "Chatbox hidden",
+        }
+    }
+}
+
 pub fn moderations() -> Vec<ModerationEntry> {
+    use ModerationKind::*;
     vec![
-        ModerationEntry { user: "LoudGuy", kind: "Blocked", since: "Oct 2026" },
-        ModerationEntry { user: "MicSpammer", kind: "Muted", since: "Nov 2026" },
-        ModerationEntry { user: "Sparkles", kind: "Avatar hidden", since: "Sep 2026" },
-        ModerationEntry { user: "Alice", kind: "Avatar always shown", since: "Mar 2024" },
-        ModerationEntry { user: "Grabby", kind: "Avatar interaction off", since: "Aug 2026" },
-        ModerationEntry { user: "Typer", kind: "Chatbox hidden", since: "Jul 2026" },
+        ModerationEntry { user: "LoudGuy", kind: Blocked, since: "Oct 2026" },
+        ModerationEntry { user: "MicSpammer", kind: Muted, since: "Nov 2026" },
+        ModerationEntry { user: "Sparkles", kind: AvatarHidden, since: "Sep 2026" },
+        ModerationEntry { user: "Alice", kind: AvatarShown, since: "Mar 2024" },
+        ModerationEntry { user: "Grabby", kind: InteractionOff, since: "Aug 2026" },
+        ModerationEntry { user: "Typer", kind: ChatboxHidden, since: "Jul 2026" },
     ]
 }
 

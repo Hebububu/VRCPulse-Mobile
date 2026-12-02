@@ -12,7 +12,6 @@ use crate::people_state::use_people;
 use crate::worlds_state::use_worlds;
 use crate::Route;
 
-const TABS: [&str; 5] = ["Info", "Groups", "Worlds", "Avatars", "Activity"];
 const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 /// Any user's profile: friends, people from search, group members, request senders.
@@ -79,76 +78,75 @@ fn UserPage(id: String) -> Element {
     let name = user.name;
     let avatar_id = profile.avatar_id;
     let in_instance = matches!(user.place, Place::Instance { .. });
-    let mut say = move |msg: String| toast.set(Some(format!("{msg} (not connected yet)")));
+    let mut say = move |msg: String| toast.set(Some(tr!("toast-demo-action", action: msg)));
     let rel = relation();
 
     // "…" menu, mirroring VRCX's user dialog actions that make sense on a phone.
-    let mut actions = vec![SheetAction::new("Edit note and memo")];
+    let mut actions = vec![SheetAction::new("edit-note", "Edit note and memo")];
     if rel == Relation::Friend {
-        actions.push(SheetAction::new(if favorite() { "Remove from favorites" } else { "Add to favorites" }));
-        actions.push(SheetAction::new("Send boop"));
+        actions.push(SheetAction::new("toggle-favorite", if favorite() { "Remove from favorites" } else { "Add to favorites" }));
+        actions.push(SheetAction::new("boop", "Send boop"));
     }
-    actions.push(SheetAction::new("Invite to group"));
-    actions.push(SheetAction::new("Show previous instances"));
-    actions.push(SheetAction::new("Show avatar author"));
-    actions.push(SheetAction::new(if avatar_hidden() { "Show avatar" } else { "Hide avatar" }));
-    actions.push(SheetAction::new(if interaction_off() { "Allow avatar interaction" } else { "Block avatar interaction" }));
-    actions.push(SheetAction::new(if chatbox_off() { "Show chatbox" } else { "Hide chatbox" }));
-    actions.push(SheetAction::new(if muted() { "Unmute" } else { "Mute" }));
-    actions.push(SheetAction::danger(if blocked() { "Unblock" } else { "Block" }));
-    actions.push(SheetAction::danger("Report user"));
+    actions.push(SheetAction::new("group-invite", "Invite to group"));
+    actions.push(SheetAction::new("previous-instances", "Show previous instances"));
+    actions.push(SheetAction::new("avatar-author", "Show avatar author"));
+    actions.push(SheetAction::new("toggle-avatar", if avatar_hidden() { "Show avatar" } else { "Hide avatar" }));
+    actions.push(SheetAction::new("toggle-interaction", if interaction_off() { "Allow avatar interaction" } else { "Block avatar interaction" }));
+    actions.push(SheetAction::new("toggle-chatbox", if chatbox_off() { "Show chatbox" } else { "Hide chatbox" }));
+    actions.push(SheetAction::new("toggle-mute", if muted() { "Unmute" } else { "Mute" }));
+    actions.push(SheetAction::danger("toggle-block", if blocked() { "Unblock" } else { "Block" }));
+    actions.push(SheetAction::danger("report", "Report user"));
     if rel == Relation::Friend {
-        actions.push(SheetAction::danger("Unfriend"));
+        actions.push(SheetAction::danger("unfriend", "Unfriend"));
     }
 
-    let on_action = move |label: String| match label.as_str() {
-        "Edit note and memo" => memo_open.set(true),
-        "Add to favorites" => {
-            favorite.set(true);
-            say(format!("Added {name} to favorites"));
+    let on_action = move |action: SheetAction| match action.id.as_str() {
+        "edit-note" => memo_open.set(true),
+        "toggle-favorite" => {
+            favorite.toggle();
+            say(if favorite() {
+                tr!("toast-favorite-added", name: name)
+            } else {
+                tr!("toast-favorite-removed", name: name)
+            });
         }
-        "Remove from favorites" => {
-            favorite.set(false);
-            say(format!("Removed {name} from favorites"));
-        }
-        "Send boop" => say(format!("Booped {name}")),
-        "Invite to group" => group_pick_open.set(true),
-        "Show previous instances" => say("Previous instances".to_string()),
-        "Show avatar author" => match mock::avatar(avatar_id) {
+        "boop" => say(tr!("toast-booped", name: name)),
+        "group-invite" => group_pick_open.set(true),
+        "previous-instances" | "report" => say(tr!("toast-demo-preview")),
+        "avatar-author" => match mock::avatar(avatar_id) {
             Some(a) if !a.author_id.is_empty() => {
                 nav.push(Route::UserDetail { id: a.author_id.to_string() });
             }
-            _ => toast.set(Some("You made this avatar.".to_string())),
+            _ => toast.set(Some(tr!("profile-demo-avatar-yours"))),
         },
-        "Hide avatar" | "Show avatar" => {
+        "toggle-avatar" => {
             avatar_hidden.toggle();
-            say(label.clone());
+            say(if avatar_hidden() { tr!("toast-avatar-hidden") } else { tr!("toast-avatar-shown") });
         }
-        "Block avatar interaction" | "Allow avatar interaction" => {
+        "toggle-interaction" => {
             interaction_off.toggle();
-            say(label.clone());
+            say(if interaction_off() { tr!("toast-interaction-disabled") } else { tr!("toast-interaction-enabled") });
         }
-        "Hide chatbox" | "Show chatbox" => {
+        "toggle-chatbox" => {
             chatbox_off.toggle();
-            say(label.clone());
+            say(if chatbox_off() { tr!("toast-chatbox-hidden") } else { tr!("toast-chatbox-shown") });
         }
-        "Mute" | "Unmute" => {
+        "toggle-mute" => {
             muted.toggle();
-            say(format!("{label}d {name}"));
+            say(if muted() { tr!("toast-muted", name: name) } else { tr!("toast-unmuted", name: name) });
         }
-        "Block" | "Unblock" => {
+        "toggle-block" => {
             blocked.toggle();
-            say(format!("{label}ed {name}"));
+            say(if blocked() { tr!("toast-blocked", name: name) } else { tr!("toast-unblocked", name: name) });
         }
-        "Report user" => say("Report form".to_string()),
-        "Unfriend" => unfriend_open.set(true),
+        "unfriend" => unfriend_open.set(true),
         _ => {}
     };
 
     let my_groups: Vec<SheetAction> = mock::groups()
         .into_iter()
         .filter(|g| matches!(g.membership, Membership::Owner | Membership::Member))
-        .map(|g| SheetAction::new(g.name))
+        .map(|g| SheetAction::new(g.id, g.name))
         .collect();
 
     let mut badges = vec![user.trust.label().to_string(), user.platform.to_string()];
@@ -193,26 +191,26 @@ fn UserPage(id: String) -> Element {
                 Relation::Incoming => rsx! {
                     button {
                         class: "btn primary",
-                        onclick: move |_| { relation.set(Relation::Friend); say(format!("You and {name} are now friends")); },
+                        onclick: move |_| { relation.set(Relation::Friend); say(tr!("toast-now-friends", name: name)); },
                         "Accept request"
                     }
                     button {
                         class: "btn",
-                        onclick: move |_| { relation.set(Relation::None); say("Declined".to_string()); },
+                        onclick: move |_| { relation.set(Relation::None); say(tr!("toast-declined")); },
                         "Decline"
                     }
                 },
                 Relation::Outgoing => rsx! {
                     button {
                         class: "btn",
-                        onclick: move |_| { relation.set(Relation::None); say("Friend request canceled".to_string()); },
+                        onclick: move |_| { relation.set(Relation::None); say(tr!("toast-request-canceled")); },
                         "Cancel friend request"
                     }
                 },
                 Relation::None => rsx! {
                     button {
                         class: "btn primary",
-                        onclick: move |_| { relation.set(Relation::Outgoing); say(format!("Friend request sent to {name}")); },
+                        onclick: move |_| { relation.set(Relation::Outgoing); say(tr!("toast-friend-request-sent", name: name)); },
                         "Send friend request"
                     }
                 },
@@ -225,7 +223,10 @@ fn UserPage(id: String) -> Element {
             }
         }
 
-        TabStrip { items: TABS.to_vec(), active: tab }
+        TabStrip {
+            items: vec![tr!("tab-info"), tr!("tab-groups"), tr!("tab-worlds"), tr!("tab-avatars"), tr!("tab-activity")],
+            active: tab,
+        }
 
         {match tab() {
             0 => rsx! {
@@ -291,22 +292,22 @@ fn UserPage(id: String) -> Element {
             open: group_pick_open,
             title: "Invite {name} to a group",
             actions: my_groups,
-            onpick: move |g: String| say(format!("Invited {name} to {g}")),
+            onpick: move |g: SheetAction| say(tr!("toast-invited-to-group", name: name, group: g.label)),
         }
         NoteMemoSheet {
             open: memo_open,
             name: name,
             note,
             memo,
-            onsave: move |_| toast.set(Some("Memo saved. Note sync isn't connected yet.".to_string())),
+            onsave: move |_| toast.set(Some(tr!("profile-demo-memo-saved"))),
         }
         InviteSheet {
             open: invite_open,
             title: if invite_mode() == InviteMode::Invite { format!("Invite {name} to your instance") } else { format!("Ask {name} for an invite") },
             action_label: if invite_mode() == InviteMode::Invite { "Send invite" } else { "Send request" },
             onsend: move |msg: String| {
-                let what = if invite_mode() == InviteMode::Invite { "Invited" } else { "Asked" };
-                if msg.is_empty() { say(format!("{what} {name}")) } else { say(format!("{what} {name}: \"{msg}\"")) }
+                let action = if invite_mode() == InviteMode::Invite { tr!("toast-invited", name: name) } else { tr!("toast-invite-requested", name: name) };
+                say(if msg.is_empty() { action } else { tr!("toast-with-message", action: action, message: msg) });
             },
         }
         ConfirmSheet {
@@ -317,7 +318,7 @@ fn UserPage(id: String) -> Element {
             danger: true,
             onconfirm: move |_| {
                 relation.set(Relation::None);
-                say(format!("Unfriended {name}"));
+                say(tr!("toast-unfriended", name: name));
             },
         }
         Toast { msg: toast }
@@ -417,7 +418,7 @@ fn ActivityTab(user_id: String, period: Signal<usize>) -> Element {
     let total: u32 = day_totals.iter().sum();
 
     rsx! {
-        TabStrip { items: vec!["30 days", "90 days", "All"], active: period, fill: true }
+        TabStrip { items: vec![tr!("tab-days", n: 30), tr!("tab-days", n: 90), tr!("tab-all")], active: period, fill: true }
         if total == 0 {
             EmptyState { text: "No activity recorded yet.", hint: "VRCPulse records activity while it's collecting." }
         } else {

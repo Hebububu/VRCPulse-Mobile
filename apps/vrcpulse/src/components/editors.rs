@@ -140,7 +140,7 @@ pub fn InviteSheet(open: Signal<bool>, title: String, action_label: String, onse
 #[component]
 pub fn NewInstanceSheet(open: Signal<bool>, world_name: String, oncreate: EventHandler<String>) -> Element {
     let mut open = open;
-    let mut access = use_signal(|| 1usize);
+    let mut access = use_signal(|| vrc_protocol::Access::FriendsPlus);
     let mut region = use_signal(|| 3usize);
     let mut group = use_signal(|| None::<&'static str>);
     let mut invite = use_signal(Vec::<&'static str>::new);
@@ -150,7 +150,7 @@ pub fn NewInstanceSheet(open: Signal<bool>, world_name: String, oncreate: EventH
         .filter(|g| matches!(g.membership, Membership::Owner | Membership::Member))
         .collect();
     let online: Vec<_> = mock::friends().into_iter().filter(|f| !matches!(f.place, Place::Offline)).collect();
-    let is_group = mock::INSTANCE_ACCESS[access()] == "Group";
+    let is_group = access() == vrc_protocol::Access::Group;
     let can_create = !is_group || group().is_some();
 
     rsx! {
@@ -158,8 +158,13 @@ pub fn NewInstanceSheet(open: Signal<bool>, world_name: String, oncreate: EventH
             div { class: "section",
                 div { class: "section-head", span { class: "section-title", "Who can join" } }
                 div { class: "list",
-                    for (i, a) in mock::INSTANCE_ACCESS.into_iter().enumerate() {
-                        ChoiceRow { key: "{a}", label: a, selected: access() == i, onselect: move |_| access.set(i) }
+                    for a in mock::INSTANCE_ACCESS {
+                        ChoiceRow {
+                            key: "{a:?}",
+                            label: crate::i18n::render(&crate::i18n::access_label(a)),
+                            selected: access() == a,
+                            onselect: move |_| access.set(a),
+                        }
                     }
                 }
             }
@@ -214,7 +219,8 @@ pub fn NewInstanceSheet(open: Signal<bool>, world_name: String, oncreate: EventH
                 disabled: !can_create,
                 onclick: move |_| {
                     let n = invite.read().len();
-                    let mut summary = format!("{} · {}", mock::INSTANCE_ACCESS[access()], mock::REGIONS[region()]);
+                    let label = crate::i18n::render(&crate::i18n::access_label(access()));
+                    let mut summary = format!("{} · {}", label, mock::REGIONS[region()]);
                     if n > 0 {
                         summary.push_str(&format!(" · invited {n}"));
                     }

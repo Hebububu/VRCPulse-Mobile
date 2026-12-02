@@ -1,6 +1,7 @@
 //! My worlds (worlds you uploaded) and the world detail page.
 
 use dioxus::prelude::*;
+use crate::i18n::tr;
 
 use crate::components::{
     ActionSheet, BackLink, BottomSheet, CheckRow, ConfirmSheet, EmptyState, EntityHeader, EntityRow, InviteSheet,
@@ -74,7 +75,7 @@ fn WorldPage(id: String) -> Element {
         };
     };
 
-    let mut say = move |msg: String| toast.set(Some(format!("{msg} (not connected yet)")));
+    let mut say = move |msg: String| toast.set(Some(tr!("toast-demo-action", action: msg)));
 
     let mut badges: Vec<String> = w.platforms.iter().map(|p| p.to_string()).collect();
     if w.mine {
@@ -85,18 +86,18 @@ fn WorldPage(id: String) -> Element {
     }
 
     let mut actions = vec![
-        SheetAction::new("Add to favorites"),
-        SheetAction::new(if home() { "Reset home" } else { "Make home" }),
-        SheetAction::new("Show previous instances"),
-        SheetAction::new("Share link"),
+        SheetAction::new("favorite", "Add to favorites"),
+        SheetAction::new("toggle-home", if home() { "Reset home" } else { "Make home" }),
+        SheetAction::new("previous-instances", "Show previous instances"),
+        SheetAction::new("share", "Share link"),
     ];
     if w.mine {
-        actions.push(SheetAction::danger(if published() { "Unpublish" } else { "Publish" }));
+        actions.push(SheetAction::danger("toggle-published", if published() { "Unpublish" } else { "Publish" }));
     }
     let fav_groups: Vec<SheetAction> = mock::favorite_groups()
         .into_iter()
         .filter(|g| g.kind == mock::FavKind::Worlds)
-        .map(|g| SheetAction::new(g.name))
+        .map(|g| SheetAction::new(g.id, g.name))
         .collect();
     let instance_title = picked().map(|i| format!("{} · {}", i.access, i.region)).unwrap_or_default();
 
@@ -114,13 +115,13 @@ fn WorldPage(id: String) -> Element {
             button { class: "btn primary", onclick: move |_| new_open.set(true), "New instance" }
             button {
                 class: "btn",
-                onclick: move |_| { home.toggle(); say(if home() { "Set as home".to_string() } else { "Home reset".to_string() }); },
+                onclick: move |_| { home.toggle(); say(if home() { tr!("toast-home-set") } else { tr!("toast-home-reset") }); },
                 if home() { "Home ✓" } else { "Make home" }
             }
             button { class: "btn more", "aria-label": "More actions", onclick: move |_| more_open.set(true), "•••" }
         }
 
-        TabStrip { items: vec!["Instances", "Info", "Your visits"], active: tab, fill: true }
+        TabStrip { items: vec![crate::i18n::tr!("tab-instances"), crate::i18n::tr!("tab-info"), crate::i18n::tr!("tab-visits")], active: tab, fill: true }
 
         {match tab() {
             0 => rsx! {
@@ -170,7 +171,7 @@ fn WorldPage(id: String) -> Element {
                         button { class: "row action", onclick: move |_| tags_open.set(true),
                             span { class: "row-main", "Tags and content tags" }
                         }
-                        button { class: "row action", onclick: move |_| say("Image upload".to_string()),
+                        button { class: "row action", onclick: move |_| say(tr!("toast-upload-unavailable")),
                             span { class: "row-main", "Change image" }
                         }
                         button { class: if published() { "row action danger" } else { "row action" }, onclick: move |_| publish_open.set(true),
@@ -195,39 +196,39 @@ fn WorldPage(id: String) -> Element {
         NewInstanceSheet {
             open: new_open,
             world_name: name(),
-            oncreate: move |summary: String| say(format!("Created {summary}")),
+            oncreate: move |summary: String| say(tr!("toast-created", name: summary)),
         }
         ActionSheet {
             open: instance_open,
             title: instance_title,
-            actions: vec![SheetAction::new("Launch in VRChat"), SheetAction::new("Invite friends here"), SheetAction::new("Copy invite link")],
-            onpick: move |label: String| match label.as_str() {
-                "Invite friends here" => invite_open.set(true),
-                _ => say(label),
+            actions: vec![SheetAction::new("launch", "Launch in VRChat"), SheetAction::new("invite", "Invite friends here"), SheetAction::new("copy-invite-link", "Copy invite link")],
+            onpick: move |action: SheetAction| match action.id.as_str() {
+                "invite" => invite_open.set(true),
+                _ => say(tr!("toast-demo-preview")),
             },
         }
         InviteSheet {
             open: invite_open,
             title: "Invite friends to this instance",
             action_label: "Send invite",
-            onsend: move |_| say("Invites sent".to_string()),
+            onsend: move |_| say(tr!("toast-invites-sent")),
         }
         ActionSheet {
             open: more_open,
             title: name(),
             actions,
-            onpick: move |label: String| match label.as_str() {
-                "Add to favorites" => fav_open.set(true),
-                "Make home" | "Reset home" => { home.toggle(); say(label.clone()); }
-                "Publish" | "Unpublish" => publish_open.set(true),
-                _ => say(label),
+            onpick: move |action: SheetAction| match action.id.as_str() {
+                "favorite" => fav_open.set(true),
+                "toggle-home" => { home.toggle(); say(if home() { tr!("toast-home-set") } else { tr!("toast-home-reset") }); }
+                "toggle-published" => publish_open.set(true),
+                _ => say(tr!("toast-demo-preview")),
             },
         }
         ActionSheet {
             open: fav_open,
             title: "Add to favorites",
             actions: fav_groups,
-            onpick: move |g: String| say(format!("Added to {g}")),
+            onpick: move |g: SheetAction| say(tr!("toast-added-to", name: g.label)),
         }
         ConfirmSheet {
             open: publish_open,
@@ -235,7 +236,7 @@ fn WorldPage(id: String) -> Element {
             message: if published() { "It disappears from search. People with a link can still visit." } else { "It appears in search and on your profile. VRChat may need to review it first." },
             confirm_label: if published() { "Unpublish" } else { "Publish" },
             danger: published(),
-            onconfirm: move |_| { published.toggle(); say("Visibility changed".to_string()); },
+            onconfirm: move |_| { published.toggle(); say(tr!("toast-visibility-changed")); },
         }
         BottomSheet { open: edit_open, title: "Edit world",
             div { class: "fields",
@@ -251,7 +252,7 @@ fn WorldPage(id: String) -> Element {
                     span { "Capacity" }
                     input { r#type: "number", min: "1", max: "80", value: "{capacity}", oninput: move |e| capacity.set(e.value()) }
                 }
-                button { class: "btn primary block", onclick: move |_| { edit_open.set(false); say("Saved".to_string()); }, "Save" }
+                button { class: "btn primary block", onclick: move |_| { edit_open.set(false); say(tr!("toast-saved")); }, "Save" }
             }
         }
         BottomSheet { open: tags_open, title: "Tags",
@@ -279,7 +280,7 @@ fn WorldPage(id: String) -> Element {
                     }
                 }
             }
-            button { class: "btn primary block", onclick: move |_| { tags_open.set(false); say("Tags saved".to_string()); }, "Save" }
+            button { class: "btn primary block", onclick: move |_| { tags_open.set(false); say(tr!("toast-tags-saved")); }, "Save" }
         }
         Toast { msg: toast }
     }

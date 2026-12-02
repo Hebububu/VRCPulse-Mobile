@@ -4,8 +4,10 @@ use std::time::Duration;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, SET_COOKIE};
 use reqwest::StatusCode;
 use serde_json::Value;
+use tokio::sync::watch;
+use tokio::time::Instant;
 use vrc_protocol::auth::{self, LoginReply, TwoFactorMethod};
-use vrc_protocol::{error::error_message, friends, user, world, CurrentUser, Friend, Method, Request, User, World};
+use vrc_protocol::{error::error_message, friends, user, world, CurrentUser, Method, Request, User, World};
 
 use crate::cookies::SessionCookies;
 use crate::error::ClientError;
@@ -32,8 +34,15 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 pub struct VrcClient {
     http: reqwest::Client,
     base_url: String,
-    cookies: Mutex<SessionCookies>,
+    session: Mutex<HttpSession>,
     retry_base: Duration,
+}
+
+#[derive(Default)]
+struct HttpSession {
+    cookies: SessionCookies,
+    generation: watch::Sender<u64>,
+    retry_at: Option<Instant>,
 }
 
 impl VrcClient {
@@ -57,7 +66,7 @@ impl VrcClient {
         if !base_url.ends_with('/') {
             base_url.push('/');
         }
-        Ok(Self { http, base_url, cookies: Mutex::new(SessionCookies::default()), retry_base: RETRY_BASE })
+        Ok(Self { http, base_url, session: Mutex::new(HttpSession::default()), retry_base: RETRY_BASE })
     }
 
     /// Shortens the 429 wait (tests only need the shape, not the delay).
@@ -67,17 +76,23 @@ impl VrcClient {
     }
 
     pub fn cookies(&self) -> SessionCookies {
-        self.cookies.lock().expect("cookie lock").clone()
+        self.session.lock().expect("session lock").cookies.clone()
     }
 
     pub fn set_cookies(&self, cookies: SessionCookies) {
-        *self.cookies.lock().expect("cookie lock") = cookies;
+        let mut session = self.session.lock().expect("session lock");
+        session.cookies = cookies;
+        session.generation.send_modify(|generation| *generation += 1);
+        session.retry_at = None;
     }
 
     /// Drops the `auth` cookie but keeps `twoFactorAuth`, so a fresh login on a
     /// remembered device can skip the second factor.
     pub fn clear_auth_cookie(&self) {
-        self.cookies.lock().expect("cookie lock").auth = None;
+        let mut session = self.session.lock().expect("session lock");
+        session.cookies.auth = None;
+        session.generation.send_modify(|generation| *generation += 1);
+        session.retry_at = None;
     }
 
     // ---- auth calls (design doc §2) ----
@@ -129,7 +144,7 @@ impl VrcClient {
     // ---- friends ----
 
     /// One page of `GET auth/user/friends` with the session cookies.
-    pub async fn friends_page(&self, offline: bool, n: u32, offset: u32) -> Result<Vec<Friend>, ClientError> {
+    pub async fn friends_page(&self, offline: bool, n: u32, offset: u32) -> Result<friends::FriendsPage, ClientError> {
         let body = self.send(&friends::friends_page(offline, n, offset)).await?;
         friends::parse_friends_page(&body).ok_or_else(|| ClientError::Decode("friends list is not an array".into()))
     }
@@ -155,24 +170,71 @@ impl VrcClient {
     }
 
     async fn send_with(&self, req: &Request, authorization: Option<String>) -> Result<Value, ClientError> {
+        let (generation, mut changes) = {
+            let session = self.session.lock().expect("session lock");
+            let generation = *session.generation.borrow();
+            (generation, session.generation.subscribe())
+        };
         let mut attempt = 0;
+        let wait_until = Instant::now() + MAX_RETRY_WAIT;
         loop {
-            let mut response = self.build(req, authorization.as_deref())?.send().await.map_err(network_error)?;
-            self.absorb_cookies(response.headers());
+            let request = {
+                let session = self.session.lock().expect("session lock");
+                if *session.generation.borrow() != generation {
+                    return Err(ClientError::SessionChanged);
+                }
+                let wait = session.retry_at.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
+                if wait.is_zero() {
+                    Ok(self.build(req, authorization.as_deref(), &session.cookies)?)
+                } else {
+                    Err(wait)
+                }
+            };
+            let request = match request {
+                Ok(request) => request,
+                Err(wait) if wait > wait_until.saturating_duration_since(Instant::now()) => {
+                    return Err(retry_after_error(wait));
+                }
+                Err(wait) => {
+                    if tokio::time::timeout(wait, changes.changed()).await.is_ok() {
+                        return Err(ClientError::SessionChanged);
+                    }
+                    continue;
+                }
+            };
+            let mut response = request.send().await.map_err(network_error)?;
             let status = response.status();
 
-            if status == StatusCode::TOO_MANY_REQUESTS {
-                if attempt >= MAX_RETRIES {
-                    return Err(ClientError::RateLimited);
+            let retry = status == StatusCode::TOO_MANY_REQUESTS;
+            let server_wait = retry.then(|| retry_after(response.headers())).flatten();
+            {
+                let mut session = self.session.lock().expect("session lock");
+                if *session.generation.borrow() != generation {
+                    return Err(ClientError::SessionChanged);
                 }
-                // Honor Retry-After when VRChat sends one; give up if it asks for longer
-                // than an interactive caller should wait.
-                let wait = match retry_after(response.headers()) {
-                    Some(d) if d > MAX_RETRY_WAIT => return Err(ClientError::RateLimited),
-                    Some(d) => d.max(self.retry_base * 2u32.pow(attempt)),
-                    None => self.retry_base * 2u32.pow(attempt),
-                };
-                tokio::time::sleep(wait).await;
+                for value in response.headers().get_all(SET_COOKIE) {
+                    if let Ok(value) = value.to_str() {
+                        session.cookies.absorb_set_cookie(value);
+                    }
+                }
+                if retry {
+                    let backoff = self.retry_base * 2u32.pow(attempt);
+                    let wait = server_wait.unwrap_or_default().max(backoff);
+                    // Bound the deadline to a representable instant even for a malformed header.
+                    let deadline = Instant::now() + wait.min(Duration::from_secs(365 * 24 * 60 * 60));
+                    session.retry_at = session.retry_at.max(Some(deadline));
+                    if attempt >= MAX_RETRIES {
+                        return Err(match (server_wait, session.retry_at) {
+                            (Some(wait), Some(at)) if !wait.is_zero() => {
+                                retry_after_error(at.saturating_duration_since(Instant::now()))
+                            }
+                            _ => ClientError::RateLimited,
+                        });
+                    }
+                }
+            }
+
+            if retry {
                 attempt += 1;
                 continue;
             }
@@ -210,7 +272,7 @@ impl VrcClient {
         }
     }
 
-    fn build(&self, req: &Request, authorization: Option<&str>) -> Result<reqwest::RequestBuilder, ClientError> {
+    fn build(&self, req: &Request, authorization: Option<&str>, cookies: &SessionCookies) -> Result<reqwest::RequestBuilder, ClientError> {
         let url = format!("{}{}", self.base_url, req.path.trim_start_matches('/'));
         let method = match req.method {
             Method::Get => reqwest::Method::GET,
@@ -225,20 +287,15 @@ impl VrcClient {
         if let Some(value) = authorization {
             builder = builder.header(AUTHORIZATION, sensitive(value)?);
         }
-        if let Some(cookie) = self.cookies().header_value() {
+        if let Some(cookie) = cookies.header_value() {
             builder = builder.header(COOKIE, sensitive(&cookie)?);
         }
         Ok(builder)
     }
+}
 
-    fn absorb_cookies(&self, headers: &HeaderMap) {
-        let mut cookies = self.cookies.lock().expect("cookie lock");
-        for value in headers.get_all(SET_COOKIE) {
-            if let Ok(s) = value.to_str() {
-                cookies.absorb_set_cookie(s);
-            }
-        }
-    }
+fn retry_after_error(wait: Duration) -> ClientError {
+    ClientError::RetryAfter(wait.as_secs().saturating_add(u64::from(wait.subsec_nanos() != 0)))
 }
 
 /// `Retry-After` in seconds (the form VRChat uses); HTTP-date values are ignored.

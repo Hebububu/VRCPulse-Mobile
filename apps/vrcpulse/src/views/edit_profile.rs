@@ -151,7 +151,7 @@ pub fn EditProfile() -> Element {
                 m.bio = bio();
                 m.bio_links = links();
                 drop(m);
-                toast.set(Some("Saved on this device. VRChat sync isn't connected yet.".into()));
+                toast.set(Some(crate::i18n::tr!("edit-profile-saved-local")));
             },
             "Save"
         }

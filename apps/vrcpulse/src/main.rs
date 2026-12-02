@@ -7,6 +7,7 @@ mod live_friends;
 mod me_state;
 mod mock;
 mod people_state;
+mod preferences;
 mod theme;
 mod views;
 mod worlds_state;

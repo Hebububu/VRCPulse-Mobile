@@ -15,6 +15,77 @@ fn client(server: &MockServer) -> VrcClient {
 }
 
 #[tokio::test]
+async fn long_cooldown_applies_to_other_routes_in_the_same_session() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/1/auth"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "30"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/1/users/usr_other"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "usr_other"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = client(&server);
+
+    assert!(matches!(client.pipeline_token().await, Err(ClientError::RetryAfter(1..=30))));
+    assert!(matches!(client.get_user("usr_other").await, Err(ClientError::RetryAfter(1..=30))));
+    assert!(matches!(client.get_world("wrld_other").await, Err(ClientError::RetryAfter(1..=30))));
+    client.set_cookies(Default::default());
+    assert_eq!(client.get_user("usr_other").await.unwrap().id, "usr_other");
+}
+
+#[tokio::test]
+async fn exhausted_retries_still_report_the_server_deadline() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let server = MockServer::start().await;
+    let calls = AtomicUsize::new(0);
+    Mock::given(method("GET")).and(path("/api/1/auth"))
+        .respond_with(move |_: &wiremock::Request| {
+            let delay = if calls.fetch_add(1, Ordering::SeqCst) < 2 { "0" } else { "30" };
+            ResponseTemplate::new(429).insert_header("retry-after", delay)
+        })
+        .expect(3)
+        .mount(&server).await;
+    assert!(matches!(client(&server).pipeline_token().await, Err(ClientError::RetryAfter(29..=30))));
+}
+
+#[tokio::test]
+async fn a_write_is_not_retried_with_a_different_session() {
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    let server = MockServer::start().await;
+    let started = Arc::new(Notify::new());
+    let observed = started.clone();
+    Mock::given(method("POST"))
+        .and(path("/api/1/user/usr_friend/friendRequest"))
+        .respond_with(move |_: &wiremock::Request| {
+            observed.notify_one();
+            ResponseTemplate::new(429)
+                .insert_header("retry-after", "1")
+                .set_delay(Duration::from_millis(50))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = Arc::new(client(&server));
+    let write = tokio::spawn({
+        let client = client.clone();
+        async move {
+            let request = vrc_protocol::Request::post("user/usr_friend/friendRequest", json!({}));
+            client.send(&request).await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(2), started.notified()).await.unwrap();
+    client.set_cookies(Default::default());
+    assert_eq!(write.await.unwrap(), Err(ClientError::SessionChanged));
+}
+
+#[tokio::test]
 async fn login_two_factor_then_cookie_session() {
     let server = MockServer::start().await;
 

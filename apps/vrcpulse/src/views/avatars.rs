@@ -1,6 +1,7 @@
 //! My avatars (grid of avatars you uploaded) and the avatar detail page.
 
 use dioxus::prelude::*;
+use crate::i18n::tr;
 
 use crate::components::{
     ActionSheet, BackLink, BottomSheet, CheckRow, ConfirmSheet, EmptyState, EntityHeader, KeyValue, MediaTile,
@@ -44,7 +45,7 @@ pub fn MyAvatars() -> Element {
             }
         }
         SearchBar { value: query, placeholder: "Search your avatars" }
-        TabStrip { items: vec!["All", "Public", "Private"], active: filter, fill: true }
+        TabStrip { items: vec![crate::i18n::tr!("tab-all"), crate::i18n::tr!("tab-public"), crate::i18n::tr!("tab-private")], active: filter, fill: true }
 
         if list.is_empty() {
             EmptyState { text: "No avatars match." }
@@ -97,20 +98,20 @@ fn AvatarPage(id: String) -> Element {
         };
     };
 
-    let mut say = move |msg: String| toast.set(Some(format!("{msg} (not connected yet)")));
+    let mut say = move |msg: String| toast.set(Some(tr!("toast-demo-action", action: msg)));
 
     let mut badges: Vec<String> = a.platforms.iter().map(|p| p.to_string()).collect();
     badges.push(if public() { "Public".into() } else { "Private".into() });
     badges.push(format!("Performance: {}", a.performance));
 
-    let mut actions = vec![SheetAction::new("Add to favorites"), SheetAction::new("Set as fallback avatar")];
+    let mut actions = vec![SheetAction::new("favorite", "Add to favorites"), SheetAction::new("fallback", "Set as fallback avatar")];
     if !a.mine {
-        actions.push(SheetAction::danger(if blocked() { "Unblock avatar" } else { "Block avatar" }));
+        actions.push(SheetAction::danger("toggle-block", if blocked() { "Unblock avatar" } else { "Block avatar" }));
     }
     let fav_groups: Vec<SheetAction> = mock::favorite_groups()
         .into_iter()
         .filter(|g| g.kind == mock::FavKind::Avatars)
-        .map(|g| SheetAction::new(g.name))
+        .map(|g| SheetAction::new(g.id, g.name))
         .collect();
 
     rsx! {
@@ -126,13 +127,13 @@ fn AvatarPage(id: String) -> Element {
             button {
                 class: "btn primary",
                 disabled: wearing() || blocked(),
-                onclick: move |_| { wearing.set(true); say("Switched avatar".to_string()); },
+                onclick: move |_| { wearing.set(true); say(tr!("toast-avatar-switched")); },
                 if wearing() { "Wearing" } else { "Wear" }
             }
             button { class: "btn more", "aria-label": "More actions", onclick: move |_| more_open.set(true), "•••" }
         }
 
-        TabStrip { items: vec!["Info", "Gallery"], active: tab, fill: true }
+        TabStrip { items: vec![crate::i18n::tr!("tab-info"), crate::i18n::tr!("tab-gallery")], active: tab, fill: true }
 
         if tab() == 0 {
             if !description().is_empty() {
@@ -170,7 +171,7 @@ fn AvatarPage(id: String) -> Element {
                     button { class: "row action", onclick: move |_| edit_open.set(true),
                         span { class: "row-main", "Edit name and description" }
                     }
-                    button { class: "row action", onclick: move |_| say("Image upload".to_string()),
+                    button { class: "row action", onclick: move |_| say(tr!("toast-upload-unavailable")),
                         span { class: "row-main", "Change image" }
                     }
                     button { class: "row action", onclick: move |_| tags_open.set(true),
@@ -187,24 +188,24 @@ fn AvatarPage(id: String) -> Element {
             open: more_open,
             title: name(),
             actions,
-            onpick: move |label: String| match label.as_str() {
-                "Add to favorites" => fav_open.set(true),
-                "Block avatar" | "Unblock avatar" => { blocked.toggle(); say(label.clone()); }
-                _ => say(label),
+            onpick: move |action: SheetAction| match action.id.as_str() {
+                "favorite" => fav_open.set(true),
+                "toggle-block" => { blocked.toggle(); say(if blocked() { tr!("toast-blocked", name: name()) } else { tr!("toast-unblocked", name: name()) }); }
+                _ => say(tr!("toast-demo-preview")),
             },
         }
         ActionSheet {
             open: fav_open,
             title: "Add to favorites",
             actions: fav_groups,
-            onpick: move |g: String| say(format!("Added to {g}")),
+            onpick: move |g: SheetAction| say(tr!("toast-added-to", name: g.label)),
         }
         ConfirmSheet {
             open: visibility_open,
             title: if public() { "Make this avatar private?" } else { "Make this avatar public?" },
             message: if public() { "Only you will be able to wear it. Others wearing it keep it until they switch." } else { "Anyone who sees it can clone it if cloning is on." },
             confirm_label: if public() { "Make private" } else { "Make public" },
-            onconfirm: move |_| { public.toggle(); say("Visibility changed".to_string()); },
+            onconfirm: move |_| { public.toggle(); say(tr!("toast-visibility-changed")); },
         }
         BottomSheet { open: edit_open, title: "Edit avatar",
             div { class: "fields",
@@ -216,7 +217,7 @@ fn AvatarPage(id: String) -> Element {
                     span { "Description" }
                     textarea { rows: "3", value: "{description}", oninput: move |e| description.set(e.value()) }
                 }
-                button { class: "btn primary block", onclick: move |_| { edit_open.set(false); say("Saved".to_string()); }, "Save" }
+                button { class: "btn primary block", onclick: move |_| { edit_open.set(false); say(tr!("toast-saved")); }, "Save" }
             }
         }
         BottomSheet { open: tags_open, title: "Content tags",
