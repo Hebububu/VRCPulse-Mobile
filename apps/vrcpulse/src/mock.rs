@@ -1,37 +1,6 @@
 //! Sample data for the UI scaffold. Replaced by vrc-engine once the core crates exist.
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Status {
-    JoinMe,
-    Online,
-    AskMe,
-    Busy,
-    Offline,
-}
-
-impl Status {
-    pub fn label(self) -> &'static str {
-        match self {
-            Status::JoinMe => "Join Me",
-            Status::Online => "Online",
-            Status::AskMe => "Ask Me",
-            Status::Busy => "Do Not Disturb",
-            Status::Offline => "Offline",
-        }
-    }
-
-    pub fn class(self) -> &'static str {
-        match self {
-            Status::JoinMe => "status-joinme",
-            Status::Online => "status-online",
-            Status::AskMe => "status-askme",
-            Status::Busy => "status-busy",
-            Status::Offline => "status-offline",
-        }
-    }
-
-    pub const SELECTABLE: [Status; 4] = [Status::JoinMe, Status::Online, Status::AskMe, Status::Busy];
-}
+pub use vrc_social::Status;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trust {

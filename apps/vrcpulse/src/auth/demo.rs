@@ -4,6 +4,10 @@
 //! preview error states, the password "wrong" fails as bad credentials and "offline"
 //! as a network error. Nothing is sent anywhere.
 
+use std::sync::{Arc, OnceLock};
+
+use vrc_social::{watch, BoxFuture, Host, Social, Source};
+
 use super::{AppError, LoginStep, Profile, Resumed, TwoFactorKind, VerifyError};
 use crate::i18n;
 use crate::live_friends::{self, BadgeInfo, Detail, FetchError, FriendsLoad, FullProfile, LivePerson, LiveWorld};
@@ -32,33 +36,53 @@ pub async fn verify(_kind: TwoFactorKind, code: String) -> Result<(Profile, bool
     Ok((demo_profile("You"), true))
 }
 
-pub async fn friends_roster(_on_online: impl FnOnce(FriendsLoad)) -> Result<FriendsLoad, FetchError> {
-    Ok(FriendsLoad { friends: live_friends::from_mock(mock::friends()), offline_error: None, truncated: false })
-}
+/// Friend data from `mock.rs`, run by the same `vrc-social` service the engine uses.
+struct DemoSource;
 
-/// Any mock user, with a sample full profile.
-pub async fn user(id: String) -> Result<Option<LivePerson>, FetchError> {
-    Ok(mock::user(&id).map(|f| {
-        let mut p = live_friends::mock_person(f);
-        p.detail = Detail::Ready {
-            profile: FullProfile {
-                date_joined: vrc_protocol::parse_timestamp("2019-03-14"),
-                last_activity: p.last_login,
-                badges: vec![BadgeInfo { name: "Early Supporter".into(), image_url: String::new() }],
-            },
-            fetched_at: i18n::now(),
-        };
-        p
-    }))
-}
+impl Source for DemoSource {
+    fn friends_roster(&self, _on_online: Box<dyn FnOnce(FriendsLoad) + Send>) -> BoxFuture<Result<FriendsLoad, FetchError>> {
+        Box::pin(async { Ok(FriendsLoad { friends: live_friends::from_mock(mock::friends()), offline_error: None, truncated: false }) })
+    }
 
-pub async fn worlds(ids: Vec<String>) -> Vec<(String, Result<LiveWorld, FetchError>)> {
-    ids.into_iter()
-        .filter_map(|id| {
-            let w = mock::world(&id)?;
-            Some((id, Ok(LiveWorld { id: w.id.to_string(), name: w.name.to_string(), thumb_url: None })))
+    /// Any mock user, with a sample full profile.
+    fn user(&self, id: String) -> BoxFuture<Result<Option<LivePerson>, FetchError>> {
+        Box::pin(async move {
+            Ok(mock::user(&id).map(|f| {
+                let mut p = live_friends::mock_person(f);
+                p.detail = Detail::Ready {
+                    profile: FullProfile {
+                        date_joined: vrc_protocol::parse_timestamp("2019-03-14"),
+                        last_activity: p.last_login,
+                        badges: vec![BadgeInfo { name: "Early Supporter".into(), image_url: String::new() }],
+                    },
+                    fetched_at: i18n::now(),
+                };
+                p
+            }))
         })
-        .collect()
+    }
+
+    fn worlds(&self, ids: Vec<String>) -> BoxFuture<Vec<(String, Result<LiveWorld, FetchError>)>> {
+        Box::pin(async move {
+            ids.into_iter()
+                .filter_map(|id| {
+                    let w = mock::world(&id)?;
+                    Some((id, Ok(LiveWorld { id: w.id.to_string(), name: w.name.to_string(), thumb_url: None })))
+                })
+                .collect()
+        })
+    }
+}
+
+/// The demo's friend service. Updates aren't throttled: the demo data never changes
+/// on its own.
+pub fn social() -> Result<(Arc<Social>, watch::Receiver<u64>), AppError> {
+    static SOCIAL: OnceLock<Arc<Social>> = OnceLock::new();
+    let social = SOCIAL.get_or_init(|| {
+        let host = Host { spawn: |f| wasm_bindgen_futures::spawn_local(f), now: i18n::now };
+        Social::new(Arc::new(DemoSource), host)
+    });
+    Ok((social.clone(), social.subscribe()))
 }
 
 pub fn session_persists() -> bool {

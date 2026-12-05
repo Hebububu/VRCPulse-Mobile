@@ -1,0 +1,11 @@
+[package]
+name = "vrc-social"
+version = "0.1.0"
+edition = "2021"
+description = "Friend state with no I/O of its own: people, presence, grouping, lookup caches and the service that drives them through a host-supplied source. Builds for wasm32, so the web preview runs the same code as the engine."
+
+[dependencies]
+vrc-protocol = { workspace = true }
+# `sync` only: watch channels work on any executor, including wasm32.
+tokio = { workspace = true }
+tracing = "0.1"

@@ -7,6 +7,8 @@ description = "VRCPulse runtime: session and login state machine behind host por
 [dependencies]
 vrc-protocol = { workspace = true }
 vrc-client = { workspace = true }
+vrc-social = { workspace = true }
+tracing = "0.1"
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 rusqlite = { version = "0.37", features = ["bundled"] }

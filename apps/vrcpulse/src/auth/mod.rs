@@ -73,33 +73,10 @@ pub enum LoginStep {
     NeedsTwoFactor(Vec<TwoFactorKind>),
 }
 
-/// Why a sign-in or friends call failed, as the UI tells the user. Owned by the app,
-/// not `vrc-engine`, so it builds for the web preview too; `native.rs` maps the
-/// engine's errors onto it. State holds this, never text: views translate it with
-/// `i18n::app_error_message` when they render, so a language switch re-translates it.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // most variants are native only
-#[derive(Clone, PartialEq, Debug)]
-pub enum AppError {
-    /// VRChat's own message; empty means use ours.
-    InvalidCredentials(String),
-    CodeRejected,
-    UnsupportedTwoFactor,
-    SessionExpired,
-    StoreLocked,
-    StoreFailed,
-    Network,
-    RateLimited,
-    RetryAfter(u64),
-    SessionChanged,
-    /// VRChat's own message (English), shown after a translated prefix.
-    Server(String),
-    Unexpected,
-    NoSession,
-    /// The VRChat client couldn't start (detail is logged, not shown).
-    ClientStart,
-    /// The engine task failed.
-    Internal,
-}
+/// Why a sign-in or friends call failed, as the UI tells the user. Defined in
+/// `vrc-social` (no I/O, so the web preview builds it too); the engine maps its errors
+/// onto it. Views translate it with `i18n::app_error_message` when they render.
+pub use vrc_social::AppError;
 
 /// Why a second-factor submission failed.
 #[derive(Clone, PartialEq, Debug)]

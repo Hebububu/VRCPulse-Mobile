@@ -7,6 +7,7 @@ pub mod global;
 pub mod people;
 pub mod ports;
 pub mod settings;
+pub mod social;
 
 pub use auth::{AuthError, AuthSession, LoginStep, Resumed, SignedIn, SESSION_KEY};
 pub use friends::{OnlineFriends, MAX_PAGES};

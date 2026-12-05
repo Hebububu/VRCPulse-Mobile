@@ -5930,8 +5930,10 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "vrc-client",
  "vrc-protocol",
+ "vrc-social",
  "wiremock",
 ]
 
@@ -5944,6 +5946,15 @@ dependencies = [
  "serde",
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "vrc-social"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "tracing",
+ "vrc-protocol",
 ]
 
 [[package]]
@@ -5962,6 +5973,8 @@ dependencies = [
  "ndk-context",
  "vrc-engine",
  "vrc-protocol",
+ "vrc-social",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

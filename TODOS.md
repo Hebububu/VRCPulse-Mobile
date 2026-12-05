@@ -1,20 +1,25 @@
 # TODOS
 
-The implementation plan, in build order: do step 1 first, then each step after the
-steps it depends on. Scope is parity with VRCX-0's friends list and user dialog (gap
+The implementation plan, in build order: do each step after the steps it depends
+on. Scope is parity with VRCX-0's friends list and user dialog (gap
 analysis in /office-hours, 2026-12-02), excluding desktop-only features (game-log
 stats, launching VRChat, previous instances from the game log, window chrome). Ideas
 that aren't planned yet live in `IDEAS.md`.
 
 Reviewed in /plan-eng-review (2026-12-02); decisions D2-D15 are cited where they
-changed a step. Step numbers are stable ids: finished steps move to "Completed" and
-keep their number, so "Depends on" references stay valid. VRCX-0 paths are relative to `/home/hebu/VRCX-0` (`src/` frontend,
+changed a step. Step numbers are stable ids and are never reused.
+
+**Rule: finished steps are deleted from this file, not kept or moved to a "Completed"
+section.** The commit history is the record. A "Depends on" number with no step is
+already done.
+
+VRCX-0 paths are relative to `/home/hebu/VRCX-0` (`src/` frontend,
 `crates/` Rust). Design docs cited as `docs/designs/*.md` are local-only: `docs/` is
 gitignored and not in the repo.
 
 ## Architecture rules (apply to every step)
 
-- **The engine owns social state (D2).** `vrc-engine::social` owns the roster, presence, lookup caches, settings and every database write. The Dioxus app keeps one thin mirror store that subscribes to engine updates; it never holds its own copy of friend data. The Android service (step 28) is just another host of the same engine.
+- **The engine owns social state (D2).** The engine owns the roster, presence and lookup caches (`vrc_engine::social`), settings (`vrc_engine::settings`) and every database write. Pure logic (types, reducers, grouping, sorting, caches) goes in `crates/vrc-social`, which builds for wasm32 so the web preview runs the same code; I/O, the runtime and the database stay in `vrc-engine`, which doesn't build for wasm32. The Dioxus app keeps one thin mirror store that subscribes to engine updates; it never holds its own copy of friend data. The Android service (step 28) is just another host of the same engine.
 - **Engine updates reach the UI at most every ~250 ms (D11).** Changes are coalesced so a busy evening doesn't redraw the Friends tab on every event.
 - **Actions are confirmed-only (D9) and bound to their account (D12).** One shared action runner: the button shows progress and blocks double taps; state changes only from VRChat's reply; failures show a translated toast with retry. A write job records the account that started it, and every send and retry aborts if the session changed.
 - **One rate-limit cooldown per account (D15).** `Retry-After` becomes a shared "not before" time in the client. Background and bulk work wait for it; taps fail fast with "try again in N s".
@@ -24,22 +29,29 @@ gitignored and not in the repo.
 
 ### 3. Local app database and settings
 
-**Status:** In progress. Done: `vrc-engine::settings` (SQLite, schema version 1, one writer thread) stores language and theme on native builds and imports the old WebView `localStorage` value once without overwriting a newer choice; the web preview keeps `localStorage` (`apps/vrcpulse/src/preferences.rs`). Left: per-account tables for memos, local favorite groups, friend log, feed, online/offline history and observation windows.
+**Status:** In progress. Done: `vrc-engine::settings` (SQLite, schema version 1, one writer thread) stores language and theme on native builds and imports the old WebView `localStorage` value once without overwriting a newer choice; the web preview keeps `localStorage` (`apps/vrcpulse/src/preferences.rs`). Left: turn the settings-only store into the one app database (see Context), then per-account tables for memos, local favorite groups, friend log, feed, online/offline history, observation windows and cached groups, friends and avatars.
 
-**What:** A small SQLite store in the engine for data VRCPulse keeps itself: settings, memos, local favorite groups, the friend log, per-friend feed, online/offline history and observation windows. Scoped per signed-in account. All app settings live here (D5): on first launch, copy language and theme over from webview `localStorage` once; the web preview keeps `localStorage` behind the same settings interface.
+**What:** One SQLite file in the engine for everything VRCPulse keeps itself: settings, memos, local favorite groups, the friend log, per-friend feed, online/offline history, observation windows, and cached groups, friends and avatars. Data is scoped per signed-in account. All app settings live here (D5): on first launch, copy language and theme over from webview `localStorage` once; the web preview keeps `localStorage` behind the same settings interface.
 
 **Why:** Steps 15, 17, 25-30 need persistent local data, and the Android service (step 28) reads settings (language for notification text, alert rules) and writes history with no UI running.
 
-**Context:** VRCX-0 equivalent: `crates/persistence`. Decide schema versioning (migration tests) and per-account separation up front; clear an account's data on sign-out only if the user asks. DB calls run off the async runtime (blocking thread).
+**Context:**
+- One file, one writer. Today `SettingsStore` owns the file (`settings.sqlite3`, `apps/vrcpulse/src/preferences.rs:87`), its writer thread and the schema chain (`crates/vrc-engine/src/settings.rs:47`, `:94`), all for settings only. Don't open the same file from a second store: two writers and two migration chains would race on `user_version`. Instead, generalize it into one engine `Database` (one connection, one writer thread, one migration chain) with settings as one of its tables. Rename the file (e.g. `vrcpulse.sqlite3`) and adopt an existing `settings.sqlite3` once, or keep the old name.
+- One `user_version` for the whole file: each feature that adds tables adds the next migration (v1 → v2 → ...), with a test per step from every older version.
+- Per-account data uses an `account_id` column in each table, not separate files. Clear an account's data on sign-out only if the user asks.
+- `vrc-social` has no I/O, so the `Social` service records through a port trait defined in `vrc-social` (a `Recorder`, like `Source`): the engine implements it by sending commands to the `Database` writer; the web preview passes an in-memory or no-op one. Stored data the service needs (memos, local favorites, friend log) loads through the same port when the account is set.
+- Feed and presence history write on every event: batch them into transactions on the writer thread and use WAL mode.
+- The Android service (step 28) uses the same writer when it runs in the same process; separate processes need the cross-process `engine.lock` (T12).
+- DB calls run off the async runtime (blocking thread). VRCX-0 equivalent: `crates/persistence`.
 
 **Effort:** M
 **Depends on:** None.
 
 ### 4. Write requests, action runner and rate-limit cooldown
 
-**Status:** In progress. Done in `vrc-client`: every request is bound to the session generation it started in and fails with `SessionChanged` if the session changes during a send or a 429 wait; `Retry-After` sets a shared per-session cooldown; a request waits at most 5 s and otherwise returns `RetryAfter(n)` (shown as "try again in n seconds"), including after the retry budget is spent. `Request::delete` exists. Left: request builders for the Phase 3-4 writes and the shared action runner (D9).
+**Status:** In progress. Done in `vrc-client`: every request is bound to the session generation it started in and fails with `SessionChanged` if the session changes during a send or a 429 wait; `Retry-After` sets a shared per-session cooldown; a request waits at most 5 s and otherwise returns `RetryAfter(n)` (shown as "try again in n seconds"), including after the retry budget is spent. `Request::delete` exists. Left: request builders for the Phase 3-4 writes (only the sign-in POSTs exist), the shared action runner (D9), and the D15 split: today every request waits up to 5 s, but background and bulk work should wait out the cooldown while taps fail fast.
 
-**What:** Request builders in `vrc-protocol` for every POST/PUT/DELETE used in Phases 3-4 (with request-shape tests like `friends.rs` `request_shape`); a `Request::delete` helper; the shared action runner (D9) that binds each write to its account (D12); the shared `Retry-After` cooldown in `vrc-client` (D15).
+**What:** Request builders in `vrc-protocol` for every POST/PUT/DELETE used in Phases 3-4 (with request-shape tests like `friends.rs` `request_shape`); the shared action runner (D9) that binds each write to its account (D12) and decides, per job, whether to wait out the `Retry-After` cooldown or fail fast (D15).
 
 **Why:** Every action in Phase 3 and every bulk job in step 32 goes through these.
 
@@ -61,30 +73,19 @@ gitignored and not in the repo.
 
 ## Phase 1: The full friend list
 
-### 6. Move friend state into the engine
-
-**What:** Create `vrc-engine::social` and move the logic of `PeopleStore` (`apps/vrcpulse/src/people_state.rs`), `group_people` (`live_friends.rs:175`) and `WorldsStore` (`worlds_state.rs`) into it. The app keeps one mirror store fed by coalesced engine updates (D11). Replace `WorldsStore` with one generic `LookupCache` (D8): dedupe, in-flight tracking, retry of failed entries on manual refresh, per-kind concurrency limit, account generation, optional expiry and forced refresh. Worlds use it first; instances, groups and avatars use it in later steps.
-
-**Why:** D2: presence, the friend log, feed, activity and alerts all need friend state without the UI.
-
-**Context:** Regression contract (D10): first copy these tests to the engine with unchanged assertions, then move code until they pass, then delete the app copies: `people_state.rs:257-318` (`ok_replaces_the_list_and_sets_truncated`, `refresh_keeps_loaded_detail`, `other_error_keeps_the_list`, `expired_clears_and_signs_out`, `results_for_another_account_are_dropped`, `detail_fetch_rules`), `live_friends.rs:310-370` (grouping, search, missing ids, location mapping), and the `pick_lookups` behavior in `worlds_state.rs:21`. No behavior changes in this step.
-
-**Effort:** M
-**Depends on:** None.
-
 ### 7. Offline friends and favorites
 
-**Status:** In progress. Done: refresh reads online then offline pages (`AuthSession::friends_roster`); the online list shows as soon as it arrives; an offline failure keeps the cached offline friends and shows a notice; paging ends on the raw page length so a malformed row can't hide later pages; offline rows say "last activity" / "last login"; the Offline section is collapsed by default, pages 50 rows at a time and keeps its state while searching. Left: the friend-id check against `GET auth/user` (D6), favorites and favorite groups, and the Favorites section.
+**Status:** In progress. Done: refresh reads online then offline pages (`AuthSession::friends_roster`); the online list shows as soon as it arrives; an offline failure keeps the cached offline friends and shows a notice; paging ends on the raw page length so a malformed row can't hide later pages; offline rows say "last activity" / "last login"; the Offline section is collapsed by default, pages 50 rows at a time and keeps its state while searching. Left: the friend-id check against `GET auth/user` (D6), favorites and favorite groups, the Favorites section, and a test that converts the same wire value from both pages (`LivePerson::from_friend` with `offline` false and true).
 
 **What:** Fetch the whole roster (`offline=true` pages too) and show the Offline section with last login / last activity. Fetch VRChat favorites and favorite groups; add a Favorites section, optionally split into one sub-header per group, with a choice of which groups feed it and in what order.
 
-**Why:** Only online friends are fetched; `LivePerson.favorite` is always false for live rows.
+**Why:** Favorites aren't fetched: `LivePerson.favorite` is always false for live rows, so the row's star never shows.
 
 **Context:**
-- Roster completeness (D6): first confirm with one live `GET auth/user` that your account lists every friend id. Then page online and offline friends, compare with that list, and fetch missing ids one by one. Show "incomplete" only if ids remain unfetched. If the field doesn't exist, fall back to larger per-list page caps. Today's cap is 20 × 100 (`crates/vrc-engine/src/friends.rs:9`).
-- Paging must end on the raw page length, not decoded rows. `parse_friends_page` drops malformed rows (`crates/vrc-protocol/src/friends.rs:93`), so one bad row ends paging early today (`crates/vrc-engine/src/friends.rs:27`).
-- Presence conversion takes the page source. `offline` from the online page means website (`live_friends.rs:46-47`); from the offline page it means offline. Test the same wire value from both pages.
-- Favorite memberships are stored apart from the profile. Loading a profile must not reset `favorite` (`auth/native.rs:221`, `people_state.rs:197`).
+- Roster completeness (D6): first confirm with one live `GET auth/user` that your account lists every friend id. Then page online and offline friends, compare with that list, and fetch missing ids one by one. Show "incomplete" only if ids remain unfetched. If the field doesn't exist, fall back to larger per-list page caps. Today's cap is 20 × 100 per list (`crates/vrc-engine/src/friends.rs:11`).
+- Done: paging ends on the raw page length, not decoded rows, though `parse_friends_page` drops malformed rows (`crates/vrc-protocol/src/friends.rs:97`, `crates/vrc-engine/src/friends.rs:71`; test `a_malformed_friend_does_not_end_pagination`).
+- Presence conversion takes the page source. `offline` from the online page means website (`LivePlace::from_location` in `crates/vrc-social/src/model.rs`); from the offline page it means offline (`LivePerson::from_friend`). Still missing: a test of the same wire value from both pages.
+- Favorite memberships are stored apart from the profile. Loading a profile must not reset `favorite` (`LivePerson::from_user` in `crates/vrc-social/src/model.rs` sets it false; `apply_user` in `crates/vrc-social/src/roster.rs` must keep the old value).
 - Offline section: collapsed by default, rendered 50 rows at a time with "Show more" (D11).
 - VRCX-0: `src/components/sidebar/FriendsSidebar.tsx:492,566,589`, `side-panel/SidePanelSettingsPopover.tsx:353-411`, `side-panel/SidePanelFavoriteGroupOrderDialog.tsx`.
 - APIs: `GET auth/user/friends?offline=true`, `GET favorites?type=friend`, `GET favorite/groups`.
@@ -98,7 +99,7 @@ gitignored and not in the repo.
 
 **Why:** With the full roster the list is too long to scan in API order.
 
-**Context:** VRCX-0: `src/shared/utils/friend.ts:43-85`, `side-panel/SidePanelSettingsPopover.tsx:214-343`, `friends-sidebar/useFriendsSidebarPreferences.ts`. "Last seen" sort is desktop-only (game log) and excluded. "Time in instance" sorts by the realtime source from step 11; until then, hide that option. Sorting is pure engine code next to the grouping, with table tests. Settings go in the step 3 settings table.
+**Context:** VRCX-0: `src/shared/utils/friend.ts:43-85`, `side-panel/SidePanelSettingsPopover.tsx:214-343`, `friends-sidebar/useFriendsSidebarPreferences.ts`. "Last seen" sort is desktop-only (game log) and excluded. "Time in instance" sorts by the realtime source from step 11; until then, hide that option. Sorting is pure code next to the grouping (`crates/vrc-social/src/grouping.rs`), with table tests. Settings go in the step 3 settings table.
 
 **Effort:** M
 **Depends on:** 7.
@@ -109,7 +110,7 @@ gitignored and not in the repo.
 
 **Why:** These are what make the list answer "where is everyone and can I get in" at a glance.
 
-**Context:** Instance lookups (`GET instances/{location}`) go through the step 6 `LookupCache` with a short expiry. World and group pages are mock-only today (`views/worlds.rs:51`, `views/groups.rs:126`), so this step adds minimal live world and group pages (name, image, description, and for groups, members) so the taps don't land on "not found". VRCX-0: `friends-sidebar/FriendsSidebarLocation.tsx:148-384`, `FriendsSidebarFriendRow.tsx:62-285`, `FriendsSidebarHeaders.tsx:41`, `useFriendsSidebarDisplayPreferences.ts`.
+**Context:** Instance lookups (`GET instances/{location}`) go through a `vrc_social::LookupCache` with a short `max_age`; the fetcher limits concurrency, as `MAX_WORLD_LOOKUPS` does for worlds. World and group pages are mock-only today (`views/worlds.rs:51`, `views/groups.rs:126`), so this step adds minimal live world and group pages (name, image, description, and for groups, members) so the taps don't land on "not found". VRCX-0: `friends-sidebar/FriendsSidebarLocation.tsx:148-384`, `FriendsSidebarFriendRow.tsx:62-285`, `FriendsSidebarHeaders.tsx:41`, `useFriendsSidebarDisplayPreferences.ts`.
 
 **Effort:** L
 **Depends on:** 6, 7.
@@ -126,7 +127,7 @@ gitignored and not in the repo.
 - Snapshot vs event order (D3): each friend keeps the time of their last live event. A REST snapshot never overwrites a friend whose event arrived after the snapshot started. Table tests cover an event before, during and after a snapshot.
 - Record observation windows (connected from / to) in the step 3 database (D14).
 - Pieces: pipeline token (`VrcClient::pipeline_token` exists), a WebSocket client with the honest User-Agent and the same TLS roots as `reqwest`, event parsing with an `Unknown` arm in `vrc-protocol` (fixture tests per event), reconnect with backoff, and a full friends refetch after every reconnect.
-- The reducer lives in `vrc-engine::social` (D2).
+- The event reducer is pure code in `crates/vrc-social`, applied through the `Social` service (D2); the WebSocket client, reconnect and observation-window writes live in `vrc-engine`.
 - VRCX-0: `crates/application-realtime/src/realtime/event_kind.rs:44-63`, `friends/runtime/apply.rs:74`, `runtime_types.rs:12`, `friends/presence/reduce.rs:8`, `src/domain/friends/presence.ts`.
 
 **Effort:** L
@@ -152,8 +153,8 @@ gitignored and not in the repo.
 **Why:** Every action in steps 13-18 needs the current state to show the right toggle, and every feature needs one profile page to land on.
 
 **Context:** APIs: `GET auth/user/playermoderations`, `GET auth/user/avatarmoderations`, `GET user/{id}/friendStatus`. VRCX-0: `src/components/dialogs/user-dialog/components/UserRelationshipBadges.tsx:28-63`. Retiring the mock page:
-- Delete `UserPage` (`views/user_detail.rs:48`) and the routing split at `:30-38`.
-- The web demo maps mock users into the live view model, as `from_mock` does for the Friends tab (`live_friends.rs:203`).
+- Delete `UserPage` (`views/user_detail.rs:47`) and the routing split at `:25-37`.
+- The web demo maps mock users into the live view model, as `from_mock` does for the Friends tab (`live_friends.rs:18`).
 - Search, inbox, groups and favorites still pass mock user ids. Point them at live ids, or keep them demo-only until their screens go live.
 - Mock tabs and sheets move over as each later step makes them live.
 
@@ -173,7 +174,7 @@ gitignored and not in the repo.
 
 **What:** Invite to your instance and request an invite, each optionally with a saved message (and photo for VRC+); boop with an emoji picker; self-invite to a friend's instance. Same actions from a long-press on Friends rows.
 
-**Context:** APIs: `POST invite/{id}` (`/photo`), `POST requestInvite/{id}` (`/photo`), `GET message/{me}/{type}`, `POST users/{id}/boop`, `POST invite/myself/to/{world}:{instance}`. "Invite to my instance" needs your location from `user-location` (step 10); disable it when you're not in an instance. Photo invites need a non-JSON body: requests are JSON-only today (`request.rs:14`, `client.rs:221-223`). So add a multipart/image body path and an Android image picker, and verify one photo invite end to end. VRCX-0: `user-dialog/useUserInviteActions.ts:220-304`, `src/components/dialogs/BoopEmojiDialog.tsx`, `friends-sidebar/FriendsSidebarActionItems.tsx:256-302`. Mock `InviteSheet` exists.
+**Context:** APIs: `POST invite/{id}` (`/photo`), `POST requestInvite/{id}` (`/photo`), `GET message/{me}/{type}`, `POST users/{id}/boop`, `POST invite/myself/to/{world}:{instance}`. "Invite to my instance" needs your location from `user-location` (step 10); disable it when you're not in an instance. Photo invites need a non-JSON body: requests are JSON-only today (`request.rs:19`, `client.rs:285`). So add a multipart/image body path and an Android image picker, and verify one photo invite end to end. VRCX-0: `user-dialog/useUserInviteActions.ts:220-304`, `src/components/dialogs/BoopEmojiDialog.tsx`, `friends-sidebar/FriendsSidebarActionItems.tsx:256-302`. Mock `InviteSheet` exists.
 
 **Effort:** L
 **Depends on:** 10, 12.
@@ -200,7 +201,7 @@ gitignored and not in the repo.
 
 **What:** Edit the VRChat note (synced) and a local memo per user; search the Friends list by name, username, note, memo or bio.
 
-**Context:** APIs: `POST userNotes`; memo in the step 3 database. VRCX-0: `user-dialog/useUserDialogMemoState.ts:121`, `components/UserNoteMemoDialog.tsx`, `src/features/friends/friendListRows.ts:60`. Mock `NoteMemoSheet` exists. Search filter in the engine grouping (moved in step 6).
+**Context:** APIs: `POST userNotes`; memo in the step 3 database. VRCX-0: `user-dialog/useUserDialogMemoState.ts:121`, `components/UserNoteMemoDialog.tsx`, `src/features/friends/friendListRows.ts:60`. Mock `NoteMemoSheet` exists. Search filter in `group_people` (`crates/vrc-social/src/grouping.rs`).
 
 **Effort:** S
 **Depends on:** 3, 12.
@@ -229,7 +230,7 @@ gitignored and not in the repo.
 
 **What:** On the Info tab: world thumbnail and name, instance type, player count and capacity, owner or group, friends in that instance, refresh.
 
-**Context:** Instance data from the step 6 `LookupCache`. Refresh forces a new lookup even when a good entry is cached (the forced-refresh option from step 6). VRCX-0: `user-dialog/useUserDialogLocationPanel.ts`, `userDialogLocationUsers.ts:59`, `userDialogLocationOwner.ts`. The game-log player roster and "previous instances" are desktop-only and excluded.
+**Context:** Instance data from the `vrc_social::LookupCache` added in step 9. Refresh forces a new lookup even when a good entry is cached (`Refetch { force: true }`). VRCX-0: `user-dialog/useUserDialogLocationPanel.ts`, `userDialogLocationUsers.ts:59`, `userDialogLocationOwner.ts`. The game-log player roster and "previous instances" are desktop-only and excluded.
 
 **Effort:** M
 **Depends on:** 9, 10, 12.
@@ -247,7 +248,7 @@ gitignored and not in the repo.
 
 **What:** Groups (own, mutual, other; representing marker; member count; search; sort). Worlds the user uploaded (sort by name, updated, created, favorites, popularity; search). The user's public favorite world groups.
 
-**Context:** APIs: `GET users/{id}/groups`, `GET worlds?userId=&releaseStatus=public`, `GET favorite/groups?ownerId=`, `GET worlds/favorites?ownerId=&tag=`. VRCX-0: `user-dialog/userDialogTabService.ts:220-311`, `userDialogListOptions.ts`. Mock tabs to move over: `views/user_detail.rs:228-283`.
+**Context:** APIs: `GET users/{id}/groups`, `GET worlds?userId=&releaseStatus=public`, `GET favorite/groups?ownerId=`, `GET worlds/favorites?ownerId=&tag=`. VRCX-0: `user-dialog/userDialogTabService.ts:220-311`, `userDialogListOptions.ts`. Mock tabs to move over: `views/user_detail.rs:231-288`.
 
 **Effort:** M
 **Depends on:** 2, 12.
@@ -265,7 +266,7 @@ gitignored and not in the repo.
 
 **What:** Your own avatars (and licensed avatars) on your profile; other users' public avatars through an opt-in, user-configured avatar search provider.
 
-**Context:** Own: `GET avatars?user=me`. Others: VRChat has no endpoint, so VRCX-0 queries a third-party provider (`user-dialog/userDialogTabService.ts:240-275`). Off by default. The provider gets a separate HTTP client with no cookies, because the VRChat client attaches and absorbs session cookies on every request (`client.rs:233-240`). A test checks that provider requests carry only the user id, with no `Cookie` or `Authorization` header. Filters: all, public, private, licensed; sort by name, update, upload.
+**Context:** Own: `GET avatars?user=me`. Others: VRChat has no endpoint, so VRCX-0 queries a third-party provider (`user-dialog/userDialogTabService.ts:240-275`). Off by default. The provider gets a separate HTTP client with no cookies, because the VRChat client attaches and absorbs session cookies on every request (`client.rs:215-217`, `:291`). A test checks that provider requests carry only the user id, with no `Cookie` or `Authorization` header. Filters: all, public, private, licensed; sort by name, update, upload.
 
 **Effort:** M
 **Depends on:** 2, 12.
@@ -302,7 +303,7 @@ gitignored and not in the repo.
 - the chosen service type: `specialUse`, or `dataSync` with its 6-hour daily limit on Android 15;
 - that it passes the restart test: after `adb shell am kill`, the service restarts with no Activity, restores the session from the Keystore on its own, and the UI later attaches to the same single WebSocket and single DB writer.
 
-**Why:** Steps 28-30 depend on it. dx can't add a Service itself (`scripts/build-android.ps1:2`), and session restore is UI-driven today (`apps/vrcpulse/src/auth/mod.rs:236`).
+**Why:** Steps 28-30 depend on it. dx can't add a Service itself (`scripts/build-android.ps1:2`), and session restore is UI-driven today (`apps/vrcpulse/src/auth/mod.rs:154`).
 
 **Context:** `ndk_context` must be initialized in the service path too (see "When triggered" below). The result picks the service type and the build patch for step 28.
 
@@ -324,7 +325,7 @@ gitignored and not in the repo.
 
 **What:** Weekday x hour heatmap of when a friend is online over 30 days, 90 days or all, with the busiest day and hour.
 
-**Context:** From recorded `friend-online`/`friend-offline` events, counting only time inside observation windows (D14); unobserved hours are excluded, not counted as offline. Mock UI exists (`ActivityTab`, `views/user_detail.rs:410`, `components::Heatmap`); keep its "gaps aren't counted" hint. VRCX-0: `user-dialog/useUserActivityPanelController.ts`, `crates/persistence/src/activity/repository.rs`. VRCX's overlap view uses your game-log history (desktop-only); see `IDEAS.md`.
+**Context:** From recorded `friend-online`/`friend-offline` events, counting only time inside observation windows (D14); unobserved hours are excluded, not counted as offline. Mock UI exists (`ActivityTab`, `views/user_detail.rs:411`, `components::Heatmap`); keep its "gaps aren't counted" hint. VRCX-0: `user-dialog/useUserActivityPanelController.ts`, `crates/persistence/src/activity/repository.rs`. VRCX's overlap view uses your game-log history (desktop-only); see `IDEAS.md`.
 
 **Effort:** M
 **Depends on:** 28.
@@ -366,7 +367,7 @@ gitignored and not in the repo.
 
 **What:** Stay signed in to several VRChat accounts and switch between them from your own row or the Me tab.
 
-**Context:** `SecureStore` holds one session today (`apps/vrcpulse/src/auth/secure_store.rs`). Engine state, the database and lookup caches are already scoped by account (steps 3, 6), and writes are bound to their account (step 4). VRCX-0: `friends-sidebar/AccountSwitcherPopover.tsx`.
+**Context:** `SecureStore` holds one session today (`apps/vrcpulse/src/auth/secure_store.rs`). Friend state and lookup caches are scoped by account (`Social::set_account`), and requests are bound to their session (step 4). The database isn't yet: step 3's per-account tables are still to come. VRCX-0: `friends-sidebar/AccountSwitcherPopover.tsx`.
 
 **Effort:** M
 **Depends on:** 3, 4, 6.
@@ -394,17 +395,3 @@ gitignored and not in the repo.
 
 **Effort:** S
 **Depends on:** The next Android build.
-
-## Completed
-
-### 1. Stable ids for sheet actions, moderation filters, instance picker
-**Completed:** 2026-12-02. `SheetAction` carries an id and handlers dispatch on it; moderation entries use a `ModerationKind` enum; the new-instance sheet uses `Access` values with translated labels.
-
-### 2. Toasts via tr! at creation; TabStrip takes Vec<String>
-**Completed:** 2026-12-02. `TabStrip` takes `Vec<String>` and every tab label and toast goes through Fluent keys in en, ko and ja; a test fails when a key used in source is missing from `en.ftl`.
-
-### Android session survives restarts
-**Completed:** fded31b (2026-11-30)
-
-### Friend pictures, world names and live profiles
-**Completed:** 2f752eb (2026-11-30)

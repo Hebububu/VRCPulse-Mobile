@@ -11,6 +11,9 @@ edition = "2021"
 dioxus = { version = "=0.7.10", features = ["router"] }
 # Pure API types (location parsing, access labels); no I/O, so it builds for web too.
 vrc-protocol = { workspace = true }
+# Friend state with no I/O (TODOS step 6). Native builds reach it through vrc-engine's
+# service; the web preview drives it with demo data.
+vrc-social = { workspace = true }
 # Fluent-based i18n with signal-driven language switching (docs/designs/i18n.md).
 dioxus-i18n = "0.6"
 
@@ -27,6 +30,8 @@ directories = "6"
 # The browser clock for `i18n::now()` in the web preview (std's clock panics on wasm32).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
+# Runs the demo friend service's fetches (already in the tree through dioxus-web).
+wasm-bindgen-futures = "0.4"
 
 # OS credential store for the session cookies on desktop dev builds. The iOS Keychain
 # shim is still to come.
