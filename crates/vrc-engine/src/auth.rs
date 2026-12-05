@@ -2,12 +2,13 @@
 //!
 //! ```text
 //!   resume() ──stored cookies──► GET auth/user ──ok──► SignedIn
-//!      │                              └─401──► forget auth cookie ──► SignedOut
-//!      └─nothing stored──► SignedOut
+//!      │                              └─401──► forget auth cookie ──► Expired
+//!      └─nothing stored──► NoSession
 //!
 //!   login(user, pw) ──► SignedIn
 //!          └──► NeedsTwoFactor(methods) ──verify(method, code)──► SignedIn
 //!
+//!   expire() ──401 mid-use──► forget auth cookie, keep twoFactorAuth ──► SignedOut
 //!   logout() ──delete saved cookies──► PUT logout (best effort) ──► SignedOut
 //!          └─store locked──► error, still signed in (retry later)
 //! ```
@@ -34,6 +35,16 @@ pub const SESSION_KEY: &str = "vrchat.session";
 pub struct SignedIn {
     pub user: CurrentUser,
     pub persisted: bool,
+}
+
+/// Outcome of restoring the saved session at launch.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Resumed {
+    /// Nothing saved on this device: show the login screen.
+    NoSession,
+    /// A session was saved but VRChat rejected it (401): the user must sign in again.
+    Expired,
+    SignedIn(Box<CurrentUser>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,9 +135,10 @@ impl AuthSession {
         self.generation.load(Ordering::SeqCst)
     }
 
-    /// Restores the stored session. `Ok(None)` means "show the login screen".
-    /// A locked secure store or a transient failure is an error, never a sign-out.
-    pub async fn resume(&self) -> Result<Option<CurrentUser>, AuthError> {
+    /// Restores the stored session. `NoSession` and `Expired` both mean "show the login
+    /// screen"; `Expired` also tells the user why. A locked secure store or a transient
+    /// failure is an error, never a sign-out.
+    pub async fn resume(&self) -> Result<Resumed, AuthError> {
         let _op = self.op.lock().await;
         let cookies = self.store_op(|s| s.load(SESSION_KEY)).await?.map(|s| SessionCookies::from_store_string(&s)).unwrap_or_default();
         let has_session = cookies.auth.is_some();
@@ -134,20 +146,20 @@ impl AuthSession {
         // login can skip the second factor.
         self.client.set_cookies(cookies);
         if !has_session {
-            return Ok(None);
+            return Ok(Resumed::NoSession);
         }
 
         match self.client.current_user().await {
             Ok(user) => {
                 // Already saved; a failed rewrite here only loses refreshed cookie values.
                 self.signed_in().await?;
-                Ok(Some(user))
+                Ok(Resumed::SignedIn(Box::new(user)))
             }
             Err(ClientError::AuthFailure(_)) => {
                 self.client.clear_auth_cookie();
                 // Best effort: if this write fails, the next launch gets the same 401.
                 let _ = self.persist().await;
-                Ok(None)
+                Ok(Resumed::Expired)
             }
             Err(e) => Err(AuthError::from_client(e)),
         }
@@ -215,6 +227,19 @@ impl AuthSession {
         self.code_accepted.store(false, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
         Ok(())
+    }
+
+    /// VRChat rejected the session (401) mid-use. Unlike [`Self::logout`] this keeps the
+    /// `twoFactorAuth` cookie, so signing in again on this device can skip the second
+    /// factor, and sends no `PUT logout` (the session is already dead server side).
+    /// Never fails: the session is unusable either way. If the store write fails, the
+    /// next launch gets the same 401 and reports the expiry again.
+    pub async fn expire(&self) {
+        let _op = self.op.lock().await;
+        self.client.clear_auth_cookie();
+        self.code_accepted.store(false, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let _ = self.persist().await;
     }
 
     /// Starts a new session generation and saves the cookies. Returns whether they

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use vrc_engine::{global, AuthError, AuthSession, CurrentUser, Friend, Password, StoreError, TwoFactorMethod, User, UserStatus, World};
 use vrc_protocol::{classify, image::shape_name, parse_timestamp, trust_rank, ImageShape};
 
-use super::{secure_store, AppError, LoginStep, Profile, TwoFactorKind, VerifyError};
+use super::{secure_store, AppError, LoginStep, Profile, Resumed, TwoFactorKind, VerifyError};
 use crate::i18n;
 use crate::live_friends::{platform_label, BadgeInfo, Detail, FetchError, FriendsLoad, FullProfile, LivePerson, LivePlace, LiveWorld};
 use crate::mock::Status;
@@ -59,8 +59,12 @@ where
     run_raw(f).await?.map_err(app_error)
 }
 
-pub async fn resume() -> Result<Option<Profile>, AppError> {
-    run(|s| async move { s.resume().await }).await.map(|u| u.map(profile))
+pub async fn resume() -> Result<Resumed, AppError> {
+    Ok(match run(|s| async move { s.resume().await }).await? {
+        vrc_engine::Resumed::NoSession => Resumed::NoSession,
+        vrc_engine::Resumed::Expired => Resumed::Expired,
+        vrc_engine::Resumed::SignedIn(user) => Resumed::SignedIn(profile(*user)),
+    })
 }
 
 pub async fn login(username: String, password: String) -> Result<LoginStep, AppError> {
@@ -96,6 +100,15 @@ pub fn session_persists() -> bool {
 
 pub async fn logout() -> Result<(), AppError> {
     run(|s| async move { s.logout().await }).await
+}
+
+/// The session was rejected mid-use: forget it but keep the remembered device.
+pub async fn expire() -> Result<(), AppError> {
+    run(|s| async move {
+        s.expire().await;
+        Ok(())
+    })
+    .await
 }
 
 fn kind(method: &TwoFactorMethod) -> Option<TwoFactorKind> {

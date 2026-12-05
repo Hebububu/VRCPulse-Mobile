@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use serde_json::json;
-use vrc_engine::{AuthError, AuthSession, LoginStep, MemoryStore, Password, SecureStore, StoreError, TwoFactorMethod, VrcClient, SESSION_KEY};
+use vrc_engine::{AuthError, AuthSession, LoginStep, MemoryStore, Resumed, Password, SecureStore, StoreError, TwoFactorMethod, VrcClient, SESSION_KEY};
 use wiremock::matchers::{header, header_exists, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -58,7 +58,8 @@ async fn two_factor_login_persists_only_cookies_and_resume_restores_it() {
 
     // A fresh process restores the session from the store alone.
     let resumed = session(&server, store.clone()).resume().await.unwrap();
-    assert_eq!(resumed.unwrap().id, "usr_1");
+    let Resumed::SignedIn(user) = resumed else { panic!("expected a restored session, got {resumed:?}") };
+    assert_eq!(user.id, "usr_1");
 }
 
 #[tokio::test]
@@ -73,7 +74,7 @@ async fn expired_session_signs_out_but_keeps_remembered_device() {
     let store: Arc<MemoryStore> = Arc::default();
     store.save(SESSION_KEY, "auth=old\ntwoFactorAuth=tfa_1\n").unwrap();
 
-    assert_eq!(session(&server, store.clone()).resume().await.unwrap(), None);
+    assert_eq!(session(&server, store.clone()).resume().await.unwrap(), Resumed::Expired);
     assert_eq!(store.load(SESSION_KEY).unwrap().as_deref(), Some("twoFactorAuth=tfa_1\n"));
 }
 
@@ -81,7 +82,7 @@ async fn expired_session_signs_out_but_keeps_remembered_device() {
 async fn nothing_stored_means_signed_out_without_a_request() {
     let server = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(500)).expect(0).mount(&server).await;
-    assert_eq!(session(&server, Arc::new(MemoryStore::default())).resume().await.unwrap(), None);
+    assert_eq!(session(&server, Arc::new(MemoryStore::default())).resume().await.unwrap(), Resumed::NoSession);
 }
 
 struct LockedStore;
@@ -143,4 +144,34 @@ async fn logout_clears_store_and_bumps_generation() {
     s.logout().await.unwrap();
     assert_eq!(store.load(SESSION_KEY).unwrap(), None);
     assert!(s.generation() > before);
+}
+
+#[tokio::test]
+async fn expiry_mid_session_keeps_remembered_device_so_relogin_skips_two_factor() {
+    let server = MockServer::start().await;
+    // The session is already dead server side: no logout call.
+    Mock::given(method("PUT")).and(path("/api/1/logout")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&server).await;
+    // Signing in again sends the remembered-device cookie, so VRChat skips the second factor.
+    Mock::given(method("GET"))
+        .and(path("/api/1/auth/user"))
+        .and(header_exists("authorization"))
+        .and(header("cookie", "twoFactorAuth=tfa_1"))
+        .respond_with(ResponseTemplate::new(200).insert_header("set-cookie", "auth=authcookie_2; Path=/").set_body_json(user_body()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let store: Arc<MemoryStore> = Arc::default();
+    store.save(SESSION_KEY, "auth=old\ntwoFactorAuth=tfa_1\n").unwrap();
+    let s = session(&server, store.clone());
+    s.client().set_cookies(vrc_engine::SessionCookies::from_store_string("auth=old\ntwoFactorAuth=tfa_1\n"));
+    let before = s.generation();
+
+    s.expire().await;
+    assert!(s.generation() > before, "work started for the dead session must see it as stale");
+    assert!(s.client().cookies().auth.is_none());
+    assert_eq!(store.load(SESSION_KEY).unwrap().as_deref(), Some("twoFactorAuth=tfa_1\n"));
+
+    let step = s.login("ari", Password::new("hunter2")).await.unwrap();
+    assert!(matches!(step, LoginStep::SignedIn(_)), "expected no second factor, got {step:?}");
 }

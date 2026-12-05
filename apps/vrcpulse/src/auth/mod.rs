@@ -53,6 +53,17 @@ impl TwoFactorKind {
     }
 }
 
+/// Result of restoring the saved session at launch.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // the demo backend never restores
+#[derive(Clone, PartialEq, Debug)]
+pub enum Resumed {
+    /// Nothing saved on this device.
+    NoSession,
+    /// A saved session was rejected by VRChat: ask the user to sign in again.
+    Expired,
+    SignedIn(Profile),
+}
+
 /// Result of submitting username and password.
 #[derive(Clone, PartialEq, Debug)]
 pub enum LoginStep {
@@ -168,8 +179,11 @@ impl Auth {
         status.set(AuthStatus::Checking);
         spawn_forever(async move {
             match backend::resume().await {
-                Ok(Some(profile)) => self.signed_in(profile, true),
-                Ok(None) => status.set(AuthStatus::SignedOut { notice: None }),
+                Ok(Resumed::SignedIn(profile)) => self.signed_in(profile, true),
+                Ok(Resumed::NoSession) => status.set(AuthStatus::SignedOut { notice: None }),
+                // Same message as a 401 mid-session, so an expired saved login never
+                // drops the user on a blank login screen without saying why.
+                Ok(Resumed::Expired) => status.set(AuthStatus::SignedOut { notice: Some(Notice::SessionExpired) }),
                 Err(e) => status.set(AuthStatus::SignedOut { notice: Some(Notice::RestoreFailed(e)) }),
             }
         });
@@ -194,17 +208,6 @@ impl Auth {
     /// user to Login; if the saved session couldn't be removed the user stays signed
     /// in and sees why, rather than a sign-out that silently didn't happen.
     pub fn sign_out(self) {
-        self.sign_out_with(None);
-    }
-
-    /// The server rejected the session (401) outside the login flow: forget it on
-    /// this device and return to Login with an explanation.
-    pub fn session_expired(self) {
-        self.sign_out_with(Some(Notice::SessionExpired));
-    }
-
-    /// Signs out; `login_notice` is shown on the login screen afterwards.
-    fn sign_out_with(self, login_notice: Option<Notice>) {
         let (mut status, mut me, mut notice, mut signing_out) = (self.status, self.me, self.notice, self.signing_out);
         if signing_out() {
             return;
@@ -215,12 +218,42 @@ impl Auth {
                 Ok(()) => {
                     notice.set(None);
                     me.set(MeState::default());
-                    status.set(AuthStatus::SignedOut { notice: login_notice });
+                    status.set(AuthStatus::SignedOut { notice: None });
                 }
                 Err(e) => notice.set(Some(Notice::SignOutFailed(e))),
             }
             signing_out.set(false);
         });
+    }
+
+    /// The server rejected the session (401) outside the login flow: forget it on
+    /// this device and return to Login with an explanation. The remembered-device
+    /// cookie survives, so signing in again can skip the second factor.
+    pub fn session_expired(self) {
+        let (mut status, mut me, mut notice, mut signing_out) = (self.status, self.me, self.notice, self.signing_out);
+        if signing_out() {
+            return;
+        }
+        signing_out.set(true);
+        spawn_forever(async move {
+            // The session is dead whatever happens here, so always leave for Login.
+            if let Err(e) = backend::expire().await {
+                dioxus::logger::tracing::warn!("couldn't forget the expired session: {e:?}");
+            }
+            notice.set(None);
+            me.set(MeState::default());
+            status.set(AuthStatus::SignedOut { notice: Some(Notice::SessionExpired) });
+            signing_out.set(false);
+        });
+    }
+
+    /// Drops the login screen's notice (expired session, failed restore) once the user
+    /// starts a new sign-in, so it can't sit next to that attempt's own errors.
+    pub fn clear_login_notice(self) {
+        let mut status = self.status;
+        if matches!(*status.peek(), AuthStatus::SignedOut { notice: Some(_) }) {
+            status.set(AuthStatus::SignedOut { notice: None });
+        }
     }
 }
 

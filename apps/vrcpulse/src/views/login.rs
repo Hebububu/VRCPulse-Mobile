@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::auth::{backend, use_auth, AuthStatus, LoginError, LoginStep, TwoFactorKind, VerifyError};
+use crate::auth::{backend, use_auth, AuthStatus, LoginError, LoginStep, Notice, TwoFactorKind, VerifyError};
 use crate::components::{SessionLoading, LOGO};
 use crate::i18n::{
     login_error_message, notice_message, render, render_all, tr, two_factor_field_label, two_factor_prompt, two_factor_switch_label,
@@ -46,6 +46,8 @@ pub fn Login() -> Element {
         }
         // Take the password out of the form state right away.
         let pw = std::mem::take(&mut *password.write());
+        // A new attempt replaces the old notice; its own errors show on their own.
+        auth.clear_login_notice();
         error.set(None);
         busy.set(true);
         spawn(async move {
@@ -109,13 +111,17 @@ pub fn Login() -> Element {
                         if let Some(n) = notice {
                             div { class: "notice", role: "status",
                                 p { {render_all(&notice_message(&n))} }
-                                button {
-                                    class: "link-btn",
-                                    r#type: "button",
-                                    // A restore during a sign-in would swap the cookies under it.
-                                    disabled: busy(),
-                                    onclick: move |_| auth.resume(),
-                                    {tr!("login-try-again")}
+                                // Only a failed restore can succeed on retry; an expired
+                                // session needs the password again.
+                                if matches!(n, Notice::RestoreFailed(_)) {
+                                    button {
+                                        class: "link-btn",
+                                        r#type: "button",
+                                        // A restore during a sign-in would swap the cookies under it.
+                                        disabled: busy(),
+                                        onclick: move |_| auth.resume(),
+                                        {tr!("login-try-again")}
+                                    }
                                 }
                             }
                         }

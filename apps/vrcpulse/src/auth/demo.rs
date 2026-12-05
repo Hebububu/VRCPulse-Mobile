@@ -4,13 +4,13 @@
 //! preview error states, the password "wrong" fails as bad credentials and "offline"
 //! as a network error. Nothing is sent anywhere.
 
-use super::{AppError, LoginStep, Profile, TwoFactorKind, VerifyError};
+use super::{AppError, LoginStep, Profile, Resumed, TwoFactorKind, VerifyError};
 use crate::i18n;
 use crate::live_friends::{self, BadgeInfo, Detail, FetchError, FriendsLoad, FullProfile, LivePerson, LiveWorld};
 use crate::mock::{self, Status};
 
-pub async fn resume() -> Result<Option<Profile>, AppError> {
-    Ok(None)
+pub async fn resume() -> Result<Resumed, AppError> {
+    Ok(Resumed::NoSession)
 }
 
 pub async fn login(username: String, password: String) -> Result<LoginStep, AppError> {
@@ -66,6 +66,10 @@ pub fn session_persists() -> bool {
 }
 
 pub async fn logout() -> Result<(), AppError> {
+    Ok(())
+}
+
+pub async fn expire() -> Result<(), AppError> {
     Ok(())
 }
 
