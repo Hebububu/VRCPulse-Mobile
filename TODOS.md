@@ -25,27 +25,9 @@ gitignored and not in the repo.
 - **One rate-limit cooldown per account (D15).** `Retry-After` becomes a shared "not before" time in the client. Background and bulk work wait for it; taps fail fast with "try again in N s".
 - **History is honest about gaps (D14).** The engine records when the WebSocket was connected (observation windows). Timers, heatmaps, the friend log and alerts count only observed time; anything earlier is "unknown".
 
+- **One app database, tables arrive with their feature.** `vrc_engine::database` is the only connection, writer and migration chain (`settings.sqlite3`); never open the file anywhere else. A feature appends a migration and goes through `Database::run`, so its SQL stays in `vrc-engine`. Times are UTC milliseconds. The first step that stores account data also adds the `accounts` table and `AccountDb`, the only way to reach account-scoped rows, with a test that two accounts never see each other's. Agreed table meanings: `docs/designs/app-database.md`, Part 2.
+
 ## Phase 0: Foundations
-
-### 3. Local app database and settings
-
-**Status:** In progress. Done: `vrc-engine::settings` (SQLite, schema version 1, one writer thread) stores language and theme on native builds and imports the old WebView `localStorage` value once without overwriting a newer choice; the web preview keeps `localStorage` (`apps/vrcpulse/src/preferences.rs`). Left: turn the settings-only store into the one app database (see Context), then per-account tables for memos, local favorite groups, friend log, feed, online/offline history, observation windows and cached groups, friends and avatars.
-
-**What:** One SQLite file in the engine for everything VRCPulse keeps itself: settings, memos, local favorite groups, the friend log, per-friend feed, online/offline history, observation windows, and cached groups, friends and avatars. Data is scoped per signed-in account. All app settings live here (D5): on first launch, copy language and theme over from webview `localStorage` once; the web preview keeps `localStorage` behind the same settings interface.
-
-**Why:** Steps 15, 17, 25-30 need persistent local data, and the Android service (step 28) reads settings (language for notification text, alert rules) and writes history with no UI running.
-
-**Context:**
-- One file, one writer. Today `SettingsStore` owns the file (`settings.sqlite3`, `apps/vrcpulse/src/preferences.rs:87`), its writer thread and the schema chain (`crates/vrc-engine/src/settings.rs:47`, `:94`), all for settings only. Don't open the same file from a second store: two writers and two migration chains would race on `user_version`. Instead, generalize it into one engine `Database` (one connection, one writer thread, one migration chain) with settings as one of its tables. Rename the file (e.g. `vrcpulse.sqlite3`) and adopt an existing `settings.sqlite3` once, or keep the old name.
-- One `user_version` for the whole file: each feature that adds tables adds the next migration (v1 → v2 → ...), with a test per step from every older version.
-- Per-account data uses an `account_id` column in each table, not separate files. Clear an account's data on sign-out only if the user asks.
-- `vrc-social` has no I/O, so the `Social` service records through a port trait defined in `vrc-social` (a `Recorder`, like `Source`): the engine implements it by sending commands to the `Database` writer; the web preview passes an in-memory or no-op one. Stored data the service needs (memos, local favorites, friend log) loads through the same port when the account is set.
-- Feed and presence history write on every event: batch them into transactions on the writer thread and use WAL mode.
-- The Android service (step 28) uses the same writer when it runs in the same process; separate processes need the cross-process `engine.lock` (T12).
-- DB calls run off the async runtime (blocking thread). VRCX-0 equivalent: `crates/persistence`.
-
-**Effort:** M
-**Depends on:** None.
 
 ### 4. Write requests, action runner and rate-limit cooldown
 
@@ -99,7 +81,7 @@ gitignored and not in the repo.
 
 **Why:** With the full roster the list is too long to scan in API order.
 
-**Context:** VRCX-0: `src/shared/utils/friend.ts:43-85`, `side-panel/SidePanelSettingsPopover.tsx:214-343`, `friends-sidebar/useFriendsSidebarPreferences.ts`. "Last seen" sort is desktop-only (game log) and excluded. "Time in instance" sorts by the realtime source from step 11; until then, hide that option. Sorting is pure code next to the grouping (`crates/vrc-social/src/grouping.rs`), with table tests. Settings go in the step 3 settings table.
+**Context:** VRCX-0: `src/shared/utils/friend.ts:43-85`, `side-panel/SidePanelSettingsPopover.tsx:214-343`, `friends-sidebar/useFriendsSidebarPreferences.ts`. "Last seen" sort is desktop-only (game log) and excluded. "Time in instance" sorts by the realtime source from step 11; until then, hide that option. Sorting is pure code next to the grouping (`crates/vrc-social/src/grouping.rs`), with table tests. Settings go in the `settings` table.
 
 **Effort:** M
 **Depends on:** 7.
@@ -125,7 +107,9 @@ gitignored and not in the repo.
 
 **Context:**
 - Snapshot vs event order (D3): each friend keeps the time of their last live event. A REST snapshot never overwrites a friend whose event arrived after the snapshot started. Table tests cover an event before, during and after a snapshot.
-- Record observation windows (connected from / to) in the step 3 database (D14).
+- Record observation windows in the app database (D14): a window starts once the roster snapshot is applied and ends at `last_alive_at`, advanced every 30 s. The first window writes a hidden `seed` row per online friend and later ones a `resync` row only for changes, so step 29 can carry presence across reconnects.
+- `vrc-social` has no I/O, so `Social` records through a port trait defined there (a `Recorder`, like `Source`): the engine sends it to the `Database`, batching a burst into one transaction; the web preview passes a no-op.
+- Decide first whether to turn off Android backup. The generated manifest leaves it on, so this history could be copied to the user's Google account.
 - Pieces: pipeline token (`VrcClient::pipeline_token` exists), a WebSocket client with the honest User-Agent and the same TLS roots as `reqwest`, event parsing with an `Unknown` arm in `vrc-protocol` (fixture tests per event), reconnect with backoff, and a full friends refetch after every reconnect.
 - The event reducer is pure code in `crates/vrc-social`, applied through the `Social` service (D2); the WebSocket client, reconnect and observation-window writes live in `vrc-engine`.
 - VRCX-0: `crates/application-realtime/src/realtime/event_kind.rs:44-63`, `friends/runtime/apply.rs:74`, `runtime_types.rs:12`, `friends/presence/reduce.rs:8`, `src/domain/friends/presence.ts`.
@@ -183,7 +167,7 @@ gitignored and not in the repo.
 
 **What:** Add a friend to or remove them from a VRChat favorite group, or an app-only local group, from the profile.
 
-**Context:** APIs: `POST favorites`, `DELETE favorites/{id}`. Local groups in the step 3 database and shown in the step 7 Favorites section. VRCX-0: `src/components/favorites/FavoriteActionMenu.tsx`, `sidebar/useFriendsSidebarFavoriteState.ts`.
+**Context:** APIs: `POST favorites`, `DELETE favorites/{id}`. Local groups in the app database and shown in the step 7 Favorites section. VRCX-0: `src/components/favorites/FavoriteActionMenu.tsx`, `sidebar/useFriendsSidebarFavoriteState.ts`.
 
 **Effort:** S
 **Depends on:** 3, 7, 12.
@@ -201,7 +185,7 @@ gitignored and not in the repo.
 
 **What:** Edit the VRChat note (synced) and a local memo per user; search the Friends list by name, username, note, memo or bio.
 
-**Context:** APIs: `POST userNotes`; memo in the step 3 database. VRCX-0: `user-dialog/useUserDialogMemoState.ts:121`, `components/UserNoteMemoDialog.tsx`, `src/features/friends/friendListRows.ts:60`. Mock `NoteMemoSheet` exists. Search filter in `group_people` (`crates/vrc-social/src/grouping.rs`).
+**Context:** APIs: `POST userNotes`; memo in the app database. VRCX-0: `user-dialog/useUserDialogMemoState.ts:121`, `components/UserNoteMemoDialog.tsx`, `src/features/friends/friendListRows.ts:60`. Mock `NoteMemoSheet` exists. Search filter in `group_people` (`crates/vrc-social/src/grouping.rs`).
 
 **Effort:** S
 **Depends on:** 3, 12.
@@ -290,7 +274,7 @@ gitignored and not in the repo.
 
 **What:** A feed tab per friend: location changes, online/offline, status, avatar and bio changes.
 
-**Context:** Recorded from WebSocket events into the step 3 database, inside observation windows (D14). VRCX-0: `user-dialog/components/UserDialogFeedTab.tsx`, `crates/application-realtime/.../friend_avatar_change.rs`.
+**Context:** Recorded from WebSocket events into the app database, inside observation windows (D14). VRCX-0: `user-dialog/components/UserDialogFeedTab.tsx`, `crates/application-realtime/.../friend_avatar_change.rs`.
 
 **Effort:** M
 **Depends on:** 3, 10.
@@ -325,7 +309,7 @@ gitignored and not in the repo.
 
 **What:** Weekday x hour heatmap of when a friend is online over 30 days, 90 days or all, with the busiest day and hour.
 
-**Context:** From recorded `friend-online`/`friend-offline` events, counting only time inside observation windows (D14); unobserved hours are excluded, not counted as offline. Mock UI exists (`ActivityTab`, `views/user_detail.rs:411`, `components::Heatmap`); keep its "gaps aren't counted" hint. VRCX-0: `user-dialog/useUserActivityPanelController.ts`, `crates/persistence/src/activity/repository.rs`. VRCX's overlap view uses your game-log history (desktop-only); see `IDEAS.md`.
+**Context:** From recorded presence (seed, live and resync rows), carried forward across reconnects and counting only time inside observation windows (D14); imported VRCX rows don't count; unobserved hours are excluded, not counted as offline. Mock UI exists (`ActivityTab`, `views/user_detail.rs:411`, `components::Heatmap`); keep its "gaps aren't counted" hint. VRCX-0: `user-dialog/useUserActivityPanelController.ts`, `crates/persistence/src/activity/repository.rs`. VRCX's overlap view uses your game-log history (desktop-only); see `IDEAS.md`.
 
 **Effort:** M
 **Depends on:** 28.
@@ -334,7 +318,7 @@ gitignored and not in the repo.
 
 **What:** User-selectable alerts per friend, favorite group or event type, delivered as Android notifications.
 
-**Context:** Parent design slice 4. Notification text uses the language from the step 3 settings table. Never alert on state that already existed when the app connected or reconnected (D14); only on changes seen live.
+**Context:** Parent design slice 4. Notification text uses the language from the `settings` table. Never alert on state that already existed when the app connected or reconnected (D14); only on changes seen live.
 
 **Effort:** L
 **Depends on:** 28.
@@ -367,10 +351,21 @@ gitignored and not in the repo.
 
 **What:** Stay signed in to several VRChat accounts and switch between them from your own row or the Me tab.
 
-**Context:** `SecureStore` holds one session today (`apps/vrcpulse/src/auth/secure_store.rs`). Friend state and lookup caches are scoped by account (`Social::set_account`), and requests are bound to their session (step 4). The database isn't yet: step 3's per-account tables are still to come. VRCX-0: `friends-sidebar/AccountSwitcherPopover.tsx`.
+**Context:** `SecureStore` holds one session today (`apps/vrcpulse/src/auth/secure_store.rs`). Friend state and lookup caches are scoped by account (`Social::set_account`), and requests are bound to their session (step 4). Account-scoped tables use `AccountDb` (see Architecture rules). VRCX-0: `friends-sidebar/AccountSwitcherPopover.tsx`.
 
 **Effort:** M
 **Depends on:** 3, 4, 6.
+
+### 34. Import VRCX history
+
+**What:** Import friend log, feed, memos and local friend favorites from a VRCX-0 or VRCX database for the signed-in account.
+
+**Why:** The phone starts with months of history instead of an empty feed.
+
+**Context:** Rules in `docs/designs/app-database.md` ("VRCX import"): read only allow-listed tables (never `cookies` or `configs`), safe to run twice, no duplicates of what the phone saw itself, batched writes. Both files share the feed schema, and the owner's VRCX rows are all in VRCX-0 already. The file holds login cookies, so decide how it reaches the phone: a PC-side export that strips them is safer than copying it.
+
+**Effort:** M
+**Depends on:** 15, 17, 25, 26.
 
 ## When triggered
 

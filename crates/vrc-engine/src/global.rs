@@ -1,5 +1,5 @@
-//! Exactly one engine per process (design doc, workspace rules): one tokio runtime and
-//! at most one [`AuthSession`]. Hosts call [`start_or_attach`]; a second caller gets
+//! Exactly one engine per process (design doc, workspace rules): one tokio runtime, one
+//! [`Database`] and at most one [`AuthSession`]. Hosts call [`start_or_attach`]; a second caller gets
 //! the running session. The cross-process `engine.lock` comes with the background
 //! hosts (T12).
 //!
@@ -7,6 +7,7 @@
 //! JNI service, Swift task) never needs a tokio reactor of its own.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::auth::AuthSession;
+use crate::database::Database;
 use crate::ports::SecureStore;
 use crate::social::{EngineSource, Host, Social};
 use vrc_client::{ClientError, VrcClient};
@@ -22,6 +24,7 @@ use vrc_protocol::OffsetDateTime;
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 static SESSION: OnceLock<Arc<AuthSession>> = OnceLock::new();
+static DATABASE: OnceLock<Database> = OnceLock::new();
 
 fn runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| {
@@ -43,6 +46,11 @@ pub fn start_or_attach(make_store: impl FnOnce() -> Arc<dyn SecureStore>) -> Res
     let session = Arc::new(AuthSession::new(VrcClient::new()?, make_store()));
     // If another thread won the race, use its session and drop ours.
     Ok(SESSION.get_or_init(|| session).clone())
+}
+
+/// The process's app database, created on first call. Later calls ignore `path`.
+pub fn database(path: impl Fn() -> Option<PathBuf> + Send + 'static) -> &'static Database {
+    DATABASE.get_or_init(|| Database::start(path))
 }
 
 /// Hosts see friend-state changes at most this often (eng review D11), so a busy
@@ -94,6 +102,14 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_second_host_gets_the_same_database() {
+        use crate::settings::{load, save, Preference};
+        save(database(|| Some(":memory:".into())), Preference::Theme, "dark").await.unwrap();
+        let second = database(|| None);
+        assert_eq!(load(second, Preference::Theme, None).await.unwrap().as_deref(), Some("dark"));
+    }
 
     #[test]
     fn a_burst_of_changes_reaches_the_host_as_one_update_then_one_more() {

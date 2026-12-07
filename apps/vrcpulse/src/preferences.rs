@@ -3,6 +3,8 @@
 
 use dioxus::prelude::*;
 use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
+use vrc_engine::settings;
 
 #[derive(Clone, Copy)]
 pub enum Preference {
@@ -33,7 +35,7 @@ impl Preference {
 
     pub async fn load(self, legacy: Option<String>) -> Option<String> {
         #[cfg(not(target_arch = "wasm32"))]
-        match native::store().load(self.into(), legacy.clone()).await {
+        match settings::load(native::database(), self.into(), legacy.clone()).await {
             Ok(value) => return value,
             Err(error) => dioxus::logger::tracing::warn!("couldn't read native preferences: {error}"),
         }
@@ -44,7 +46,7 @@ impl Preference {
         self.revision().fetch_add(1, Ordering::Relaxed);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let saved = native::store().save(self.into(), value);
+            let saved = settings::save(native::database(), self.into(), value);
             spawn(async move {
                 if let Err(error) = saved.await {
                     dioxus::logger::tracing::warn!("couldn't save native preference: {error}");
@@ -61,8 +63,8 @@ impl Preference {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::{path::PathBuf, sync::OnceLock};
-    use vrc_engine::settings::{Preference, SettingsStore};
+    use std::path::PathBuf;
+    use vrc_engine::{database::Database, global, settings::Preference};
 
     impl From<super::Preference> for Preference {
         fn from(pref: super::Preference) -> Self {
@@ -73,9 +75,8 @@ mod native {
         }
     }
 
-    pub fn store() -> &'static SettingsStore {
-        static SETTINGS: OnceLock<SettingsStore> = OnceLock::new();
-        SETTINGS.get_or_init(|| SettingsStore::start(database_path))
+    pub fn database() -> &'static Database {
+        global::database(database_path)
     }
 
     fn database_path() -> Option<PathBuf> {

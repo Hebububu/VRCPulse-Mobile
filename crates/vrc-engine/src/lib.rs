@@ -2,6 +2,7 @@
 //! through `vrc-client`. Platform services come in through the traits in [`ports`].
 
 pub mod auth;
+pub mod database;
 pub mod friends;
 pub mod global;
 pub mod people;
